@@ -3,10 +3,12 @@
   import Dashboard from "./components/Dashboard.svelte";
   import WalletView from "./components/WalletView.svelte";
   import SettingsView from "./components/SettingsView.svelte";
+  import ContactsView from "./components/ContactsView.svelte";
   import AddWallet from "./components/AddWallet.svelte";
   import Toasts from "./components/Toasts.svelte";
   import TxOverlay from "./components/TxOverlay.svelte";
   import { app } from "./lib/state.svelte";
+  import { updates } from "./lib/updates.svelte";
   import { installBackNavigation } from "./lib/backnav";
   import { installEnterKey } from "./lib/enterkey";
   import { listen } from "@tauri-apps/api/event";
@@ -14,7 +16,7 @@
   let adding = $state(false);
 
   $effect(() => {
-    app.init();
+    app.init().then(() => updates.start());
   });
 
   // Return presses the highlighted (blue) button of the form you are in
@@ -53,6 +55,8 @@
         <div class="row muted"><span class="spinner"></span> Loading…</div>
       {:else if app.view.name === "settings"}
         <SettingsView />
+      {:else if app.view.name === "contacts"}
+        <ContactsView />
       {:else if current}
         <WalletView wallet={current} />
       {:else}

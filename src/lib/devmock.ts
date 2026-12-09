@@ -64,6 +64,8 @@ export function installDevMock() {
         return "a1" + "0".repeat(94);
       case "ms_describe_call":
         return { to: args.request.recipientId ?? "0x535B3D7A252fa034Ed71F0C53ec0C6F784cB64E1", value: "0", data: "0x" };
+      case "plugin:app|version":
+        return "0.4.4";
       case "plugin:opener|open_url":
         window.open(args.url, "_blank");
         return null;

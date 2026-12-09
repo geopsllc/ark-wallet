@@ -99,6 +99,8 @@ export interface Settings {
   txPageSize?: number;
   /** Count delegate wallets in the portfolio total (off by default: their balance is shared out to voters) */
   includeDelegates?: boolean;
+  /** Look for a newer release now and then (on unless turned off) */
+  checkUpdates?: boolean;
   /** Your named USDC/USDT payout addresses for the Exchange tab */
   payoutAddresses?: PayoutAddress[];
   /** id of the payout address used last */
@@ -140,11 +142,21 @@ export interface DrainRecord {
   status: "created" | "sent";
 }
 
+/** A saved address of someone else (the address book). */
+export interface Contact {
+  id: string;
+  name: string;
+  network: NetworkId;
+  address: string;
+  note?: string;
+}
+
 export interface PersistedState {
   version: 1;
   wallets: WalletEntry[];
   settings: Settings;
   drains?: DrainRecord[];
+  contacts?: Contact[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {

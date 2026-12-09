@@ -14,12 +14,13 @@ import {
   type DrainRecord,
   type PayoutAddress,
   type ApiTransaction,
+  type Contact,
   type WalletData,
   type WalletEntry,
   isMainsail,
 } from "./types";
 
-export type View = { name: "dashboard" } | { name: "wallet"; id: string } | { name: "settings" };
+export type View = { name: "dashboard" } | { name: "wallet"; id: string } | { name: "contacts" } | { name: "settings" };
 
 /** A confirmed on-chain transaction touching one of the user's wallets, shown as an overlay card. */
 export interface TxEvent {
@@ -49,6 +50,7 @@ export const TX_PAGE_SIZES = [25, 50, 100];
 class AppState {
   loaded = $state(false);
   wallets = $state<WalletEntry[]>([]);
+  contacts = $state<Contact[]>([]);
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
   drains = $state<DrainRecord[]>([]);
   #view = $state<View>({ name: "dashboard" });
@@ -147,6 +149,7 @@ class AppState {
         this.wallets = s.wallets;
         this.settings = { ...DEFAULT_SETTINGS, ...s.settings, apiUrls: { ...(s.settings?.apiUrls ?? {}) } };
         this.drains = Array.isArray(s.drains) ? s.drains : [];
+        this.contacts = (s.contacts ?? []).filter((c) => c.network in NETWORKS);
         // the prototype's single Worker setting becomes the first named payout address
         const old = (this.settings as any).drain;
         if (old) {
@@ -268,12 +271,41 @@ class AppState {
       wallets: $state.snapshot(this.wallets),
       settings: $state.snapshot(this.settings),
       drains: $state.snapshot(this.drains),
+      contacts: $state.snapshot(this.contacts),
     };
     try {
       await backend.saveState(state);
     } catch (e) {
       this.toast("error", `Could not save: ${e}`);
     }
+  }
+
+  // ---------- contacts ----------
+
+  /** The contact saved for an address, if any. */
+  contact(network: NetworkId, address: string): Contact | undefined {
+    return this.contacts.find((c) => c.network === network && sameAddress(c.address, address));
+  }
+
+  /** Save a contact (a new one, or changes to the one with `id`). Returns an error text, or "". */
+  saveContact(c: Omit<Contact, "id"> & { id?: string }): string {
+    const name = c.name.trim();
+    if (!name) return "Enter a name";
+    if (this.wallets.some((w) => w.network === c.network && sameAddress(w.address, c.address))) return "That address is one of your wallets";
+    const dup = this.contacts.find((x) => x.id !== c.id && x.network === c.network && sameAddress(x.address, c.address));
+    if (dup) return `That address is saved as "${dup.name}"`;
+    const entry: Contact = { id: c.id ?? crypto.randomUUID(), name, network: c.network, address: c.address, note: c.note?.trim() || undefined };
+    const i = this.contacts.findIndex((x) => x.id === entry.id);
+    if (i >= 0) this.contacts[i] = entry;
+    else this.contacts.push(entry);
+    this.contacts.sort((a, b) => a.name.localeCompare(b.name));
+    this.persist();
+    return "";
+  }
+
+  removeContact(id: string) {
+    this.contacts = this.contacts.filter((c) => c.id !== id);
+    this.persist();
   }
 
   // ---------- wallets ----------

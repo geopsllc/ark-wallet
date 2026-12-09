@@ -13,6 +13,7 @@
   let { network, address, chars = 7, fill = false }: { network: NetworkId; address: string; chars?: number; fill?: boolean } = $props();
 
   const own = $derived(app.wallets.find((w) => w.network === network && sameAddress(w.address, address)));
+  const contact = $derived(own ? undefined : app.contact(network, address));
   let delegate = $state<string | null>(null);
 
   $effect(() => {
@@ -27,7 +28,7 @@
 
 <button
   class="xlink"
-  class:grow={fill && !own && !delegate}
+  class:grow={fill && !own && !contact && !delegate}
   title={own ? `${address} · open ${own.name}` : `${address} · open in explorer`}
   onclick={(e) => {
     e.stopPropagation();
@@ -38,6 +39,8 @@
 >
   {#if own}
     <span class="own" style="color:{walletColor(own)}">{own.name}</span>
+  {:else if contact}
+    <span class="contact">{contact.name}</span>
   {:else if delegate}
     <span class="accent">{delegate}</span>
   {:else if fill}
@@ -53,7 +56,8 @@
   .grow {
     flex: 1 1 0;
   }
-  .own {
+  .own,
+  .contact {
     font-weight: 600;
   }
 </style>

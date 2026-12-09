@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { app } from "../lib/state.svelte";
+  import { updates } from "../lib/updates.svelte";
+  import { openExternal } from "../lib/backend";
   import { ark } from "../lib/ark";
   import { ms } from "../lib/mainsail";
   import { CURRENCIES } from "../lib/price";
@@ -287,6 +289,38 @@
         <option value="60">1 minute</option>
         <option value="300">5 minutes</option>
       </select>
+    </div>
+  </section>
+
+  <section class="card stack">
+    <div class="row"><Icon name="refresh" /><h2>Updates</h2></div>
+    <div class="line">
+      <div>
+        <div>Check for updates automatically</div>
+        <div class="muted small">
+          At startup and every 6 hours, asks GitHub for the newest release. A newer version shows in the sidebar; nothing
+          downloads or installs by itself.
+        </div>
+      </div>
+      <button
+        class="switch"
+        role="switch"
+        aria-checked={updates.enabled}
+        aria-label="Check for updates automatically"
+        onclick={() => updates.setEnabled(!updates.enabled)}
+      ><span></span></button>
+    </div>
+    <div class="line">
+      <div>
+        <div>Version {updates.current || "–"}</div>
+        <div class="muted small">
+          {#if updates.checking}Checking…{:else if updates.status}{updates.status}{#if updates.lastChecked}{` · ${new Date(updates.lastChecked).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`}{/if}{/if}
+        </div>
+      </div>
+      <div class="row" style="gap:8px">
+        {#if updates.available}<button class="btn primary small" onclick={() => openExternal(updates.available!.url)}>Get {updates.available.version}</button>{/if}
+        <button class="btn small" onclick={() => updates.check()} disabled={updates.checking}>Check now</button>
+      </div>
     </div>
   </section>
 

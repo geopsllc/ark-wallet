@@ -44,7 +44,31 @@
   const memoBytes = $derived(utf8Length(memo.trim()));
   const memoTooLong = $derived(memoBytes > 255);
 
-  const contacts = $derived(app.wallets.filter((w) => w.network === wallet.network && w.id !== wallet.id));
+  /** suggestions: your other wallets, then your contacts */
+  const contacts = $derived([
+    ...app.wallets.filter((w) => w.network === wallet.network && w.id !== wallet.id).map((w) => ({ address: w.address, name: w.name })),
+    ...app.contacts.filter((c) => c.network === wallet.network).map((c) => ({ address: c.address, name: `${c.name} (contact)` })),
+  ]);
+  /** who the single recipient is, when known */
+  const known = (a: string) => {
+    const t = a.trim();
+    if (!t) return null;
+    const w = app.wallets.find((x) => x.network === wallet.network && sameAddress(x.address, t));
+    if (w) return `Your wallet "${w.name}"`;
+    const c = app.contact(wallet.network, t);
+    return c ? `Contact: ${c.name}` : null;
+  };
+  let saveName = $state("");
+  let saving = $state(false);
+  async function saveContact() {
+    const addr = await normalizeAddress(wallet.network, recipient);
+    if (!addr) return app.toast("error", invalidAddressText(wallet.network));
+    const err = app.saveContact({ name: saveName, network: wallet.network, address: addr });
+    if (err) return app.toast("error", err);
+    app.toast("ok", `Saved "${saveName.trim()}" to contacts`);
+    saving = false;
+    saveName = "";
+  }
 
   const est = $derived(
     cfg
@@ -79,7 +103,9 @@
 
   function nameFor(addr: string) {
     const w = app.wallets.find((x) => x.network === wallet.network && sameAddress(x.address, addr.trim()));
-    return w ? `${w.name} (${shortAddress(addr, 5)})` : addr.trim();
+    if (w) return `${w.name} (${shortAddress(addr, 5)})`;
+    const c = app.contact(wallet.network, addr.trim());
+    return c ? `${c.name} (${shortAddress(addr, 5)})` : addr.trim();
   }
 
   async function review() {
@@ -155,6 +181,19 @@
     <label class="field">
       Recipient
       <input bind:value={recipient} placeholder="{net.addressPrefix}… address" list="own-{wallet.id}" class="mono" spellcheck="false" />
+      {#if known(recipient)}
+        <span class="small accent">{known(recipient)}</span>
+      {:else if /^(A[1-9A-HJ-NP-Za-km-z]{33}|0x[0-9a-fA-F]{40})$/.test(recipient.trim())}
+        {#if saving}
+          <span class="row small" style="gap:6px">
+            <input bind:value={saveName} placeholder="Contact name" style="max-width:220px" />
+            <button class="btn small" onclick={saveContact} disabled={!saveName.trim()}>Save</button>
+            <button class="btn small ghost" onclick={() => (saving = false)}>Cancel</button>
+          </span>
+        {:else}
+          <button class="linkish small" style="align-self:flex-start" onclick={(e) => { e.preventDefault(); saving = true; }}><Icon name="plus" size={12} /> Save to contacts</button>
+        {/if}
+      {/if}
     </label>
     <label class="field">
       Amount ({net.token})

@@ -4,6 +4,8 @@
   import WalletName from "./WalletName.svelte";
   import { walletColor } from "../lib/colors";
   import { app } from "../lib/state.svelte";
+  import { updates } from "../lib/updates.svelte";
+  import { openExternal } from "../lib/backend";
   import { formatArk, formatFiat } from "../lib/format";
   import { NETWORKS } from "../lib/types";
 
@@ -60,6 +62,9 @@
     <button class="nav" class:active={app.view.name === "dashboard"} onclick={() => (app.view = { name: "dashboard" })}>
       <Icon name="home" size={16} /> Dashboard
     </button>
+    <button class="nav" class:active={app.view.name === "contacts"} onclick={() => (app.view = { name: "contacts" })}>
+      <Icon name="users" size={16} /> Contacts
+    </button>
   </nav>
 
   <div class="section row">
@@ -98,12 +103,35 @@
     {/each}
   </div>
 
+  {#if updates.available}
+    <button class="update" title="Open the release page of version {updates.available.version}" onclick={() => openExternal(updates.available!.url)}>
+      <Icon name="up" size={14} /> Update available · {updates.available.version}
+    </button>
+  {/if}
   <button class="nav settings" class:active={app.view.name === "settings"} onclick={() => (app.view = { name: "settings" })}>
     <Icon name="settings" size={16} /> Settings
   </button>
 </aside>
 
 <style>
+  .update {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 2px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .update:hover {
+    filter: brightness(1.15);
+  }
   aside {
     position: relative;
     flex-shrink: 0;
