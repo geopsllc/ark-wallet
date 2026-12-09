@@ -180,7 +180,7 @@ Every build is made by [GitHub Actions](.github/workflows/build.yml) from the ta
 | OS | Files |
 |---|---|
 | macOS | `macos-arm64.dmg` (Apple Silicon) |
-| Windows | `windows-x64.msi` / `windows-x64-setup.exe` |
+| Windows | `windows-x64.msi` |
 | Linux | `.deb` and `.rpm` for `linux-x64` and `linux-arm64` |
 
 Intel Macs, Windows on ARM and AppImage aren't published; build those yourself (below).
