@@ -36,6 +36,10 @@ A lightweight, open-source desktop wallet for the [ARK](https://ark.io) blockcha
 - **Exchange** (mainnet): swap ARK to **USDC or USDT** on Polygon, Ethereum, Arbitrum, Optimism, BNB Chain or Base
   (USDC only), comparing quotes from several instant exchanges. See [Exchange](#exchange).
 - **Payout address book**: named USDC/USDT addresses, each tied to its coin and network, in Settings.
+- **Contacts**: an address book for mainnet and Mainsail testnet. The recipient field suggests your wallets and contacts
+  (type a name to filter, pick with the mouse or the arrow keys), and transaction lists show contacts by name.
+- **Update check**: at startup and every 6 hours the app asks GitHub for the newest release and shows "Update
+  available" in the sidebar. Nothing downloads or installs by itself; turn it off in Settings → Updates.
 - **Mainsail testnet**: ARK's next chain (EVM-based: 0x addresses, gas fees, 53 validators) on its public testnet.
   Send, multipay, vote, sign/verify messages (EIP-191), register a username, and **become a validator**: generate or
   enter a validator (BLS) passphrase, see its public key, and register it with 250 TARK locked. A **Get test TARK**
