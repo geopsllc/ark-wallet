@@ -2,6 +2,8 @@
   import Sym from "./Sym.svelte";
   import ConfirmTx from "./ConfirmTx.svelte";
   import Icon from "./Icon.svelte";
+  import RecipientInput, { type Known } from "./RecipientInput.svelte";
+  import { walletColor } from "../lib/colors";
   import { app } from "../lib/state.svelte";
   import { ark, type NodeFeeConfig } from "../lib/ark";
   import { invalidAddressText, normalizeAddress } from "../lib/chain";
@@ -45,9 +47,9 @@
   const memoTooLong = $derived(memoBytes > 255);
 
   /** suggestions: your other wallets, then your contacts */
-  const contacts = $derived([
-    ...app.wallets.filter((w) => w.network === wallet.network && w.id !== wallet.id).map((w) => ({ address: w.address, name: w.name })),
-    ...app.contacts.filter((c) => c.network === wallet.network).map((c) => ({ address: c.address, name: `${c.name} (contact)` })),
+  const contacts = $derived<Known[]>([
+    ...app.wallets.filter((w) => w.network === wallet.network && w.id !== wallet.id).map((w) => ({ address: w.address, name: w.name, kind: "wallet" as const, color: walletColor(w) })),
+    ...app.contacts.filter((c) => c.network === wallet.network).map((c) => ({ address: c.address, name: c.name, kind: "contact" as const })),
   ]);
   /** who the single recipient is, when known */
   const known = (a: string) => {
@@ -173,14 +175,11 @@
     <span class="muted small">Available: <span class="num">{formatArk(balance)}<Sym network={wallet.network} /></span></span>
   </div>
 
-  <datalist id="own-{wallet.id}">
-    {#each contacts as c}<option value={c.address}>{c.name}</option>{/each}
-  </datalist>
 
   {#if mode === "single"}
     <label class="field">
       Recipient
-      <input bind:value={recipient} placeholder="{net.addressPrefix}… address" list="own-{wallet.id}" class="mono" spellcheck="false" />
+      <RecipientInput bind:value={recipient} options={contacts} placeholder="{net.addressPrefix}… address" />
       {#if known(recipient)}
         <span class="small accent">{known(recipient)}</span>
       {:else if /^(A[1-9A-HJ-NP-Za-km-z]{33}|0x[0-9a-fA-F]{40})$/.test(recipient.trim())}
@@ -208,7 +207,7 @@
       {#each rows as row, i (i)}
         <div class="mrow">
           <span class="idx faint num">{i + 1}</span>
-          <input bind:value={row.recipient} placeholder="{net.addressPrefix}… address" list="own-{wallet.id}" class="mono" spellcheck="false" />
+          <RecipientInput bind:value={row.recipient} options={contacts} placeholder="{net.addressPrefix}… address" />
           <input bind:value={row.amount} placeholder="Amount" inputmode="decimal" class="num amt" />
           <button class="btn ghost icon" disabled={rows.length <= 2} onclick={() => rows.splice(i, 1)} title="Remove">
             <Icon name="x" size={14} />
