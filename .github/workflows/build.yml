@@ -1,6 +1,6 @@
-# Builds ARK Wallet for macOS, Windows and Linux, each for Intel/AMD (x64) and ARM (arm64).
+# Builds ARK Wallet for macOS (Apple Silicon), Windows (x64) and Linux (x64 and arm64; .deb and .rpm).
 #
-# - Every push to main (and every pull request) builds all six and keeps the installers as
+# - Every push to main (and every pull request) builds all four and keeps the installers as
 #   workflow artifacts. Nothing is published.
 # - Pushing a version tag (v1.2.3) does the same and then publishes a GitHub release with the
 #   installers and a SHA256SUMS file.
@@ -34,26 +34,18 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
             bundles: app,dmg
-          - name: macos-x64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            bundles: app,dmg
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: msi,nsis
-          - name: windows-arm64
-            os: windows-latest
-            target: aarch64-pc-windows-msvc
-            bundles: nsis # MSI (WiX) does not support ARM64
           - name: linux-x64
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            bundles: deb,rpm,appimage
+            bundles: deb,rpm
           - name: linux-arm64
             os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            bundles: deb,rpm,appimage
+            bundles: deb,rpm
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -100,7 +92,6 @@ jobs:
           for f in "$b"/nsis/*.exe;           do cp "$f" "out/ARK-Wallet_${v}_${{ matrix.name }}-setup.exe"; done
           for f in "$b"/deb/*.deb;            do cp "$f" "out/ARK-Wallet_${v}_${{ matrix.name }}.deb"; done
           for f in "$b"/rpm/*.rpm;            do cp "$f" "out/ARK-Wallet_${v}_${{ matrix.name }}.rpm"; done
-          for f in "$b"/appimage/*.AppImage;  do cp "$f" "out/ARK-Wallet_${v}_${{ matrix.name }}.AppImage"; done
           ls -la out
           [ -n "$(ls out)" ] || { echo "no installers were produced"; exit 1; }
 
@@ -133,6 +124,6 @@ jobs:
           name: ARK Wallet ${{ github.ref_name }}
           files: out/*
           body: |
-            Builds for macOS, Windows and Linux (x64 and arm64), made by GitHub Actions from this tag.
+            Builds for macOS (Apple Silicon), Windows (x64) and Linux (x64 and arm64), made by GitHub Actions from this tag.
             Verify downloads against SHA256SUMS. macOS builds are ad-hoc signed and Windows/Linux builds
             are unsigned, so your OS will warn on first launch (see the README).

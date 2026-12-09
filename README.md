@@ -175,13 +175,15 @@ background refresh keeps the last good balance on screen instead of showing an e
 
 ## Downloads
 
-Every build is made by [GitHub Actions](.github/workflows/build.yml) from the tagged source, for x64 and arm64:
+Every build is made by [GitHub Actions](.github/workflows/build.yml) from the tagged source:
 
 | OS | Files |
 |---|---|
-| macOS | `macos-arm64.dmg` (Apple Silicon), `macos-x64.dmg` (Intel) |
-| Windows | `windows-x64.msi` / `windows-x64-setup.exe`, `windows-arm64-setup.exe` |
-| Linux | `.deb`, `.rpm` and `.AppImage` for `linux-x64` and `linux-arm64` |
+| macOS | `macos-arm64.dmg` (Apple Silicon) |
+| Windows | `windows-x64.msi` / `windows-x64-setup.exe` |
+| Linux | `.deb` and `.rpm` for `linux-x64` and `linux-arm64` |
+
+Intel Macs, Windows on ARM and AppImage aren't published; build those yourself (below).
 
 Check your download against `SHA256SUMS` in the release.
 
@@ -191,7 +193,7 @@ are unsigned. Your OS will warn the first time:
 - **macOS:** "Apple could not verify…". Open System Settings → Privacy & Security and click **Open Anyway**, or run
   `xattr -dr com.apple.quarantine "/Applications/ARK Wallet.app"`.
 - **Windows:** SmartScreen "Windows protected your PC". Click **More info → Run anyway**.
-- **Linux:** make the AppImage executable (`chmod +x`), or install the `.deb` / `.rpm`.
+- **Linux:** install the `.deb` / `.rpm`.
 
 If you'd rather not trust a binary, build it yourself (below).
 
