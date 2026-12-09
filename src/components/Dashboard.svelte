@@ -2,7 +2,7 @@
   import Sym from "./Sym.svelte";
   import Icon from "./Icon.svelte";
   import PriceChart from "./PriceChart.svelte";
-  import DelegateName from "./DelegateName.svelte";
+  import VoteLabel from "./VoteLabel.svelte";
   import WalletName from "./WalletName.svelte";
   import Address from "./Address.svelte";
   import { walletColor } from "../lib/colors";
@@ -104,7 +104,7 @@
             <span class="fiatv num">{f !== null ? formatFiat(f, cur) : ""}</span>
             <span class="spacer"></span>
             {#if d?.vote}
-              <span class="votes" title="Voting for"><Icon name="vote" size={14} /> <DelegateName network={w.network} publicKey={d.vote} /></span>
+              <span class="votes"><Icon name="vote" size={14} /> <VoteLabel network={w.network} vote={d.vote} compact /></span>
             {:else if d}
               <span class="votes none">not voting</span>
             {/if}

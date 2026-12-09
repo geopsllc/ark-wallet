@@ -2,7 +2,7 @@
   import Sym from "./Sym.svelte";
   import Icon from "./Icon.svelte";
   import CopyButton from "./CopyButton.svelte";
-  import DelegateName from "./DelegateName.svelte";
+  import VoteLabel from "./VoteLabel.svelte";
   import TransactionList from "./TransactionList.svelte";
   import SendForm from "./SendForm.svelte";
   import VotePanel from "./VotePanel.svelte";
@@ -122,7 +122,7 @@
       <div class="vote-box">
         <span class="faint small">Voting for</span>
         {#if d?.vote}
-          <button class="linkish" onclick={() => (tab = "vote")}><DelegateName network={wallet.network} publicKey={d.vote} /></button>
+          <button class="linkish" onclick={() => (tab = "vote")}><VoteLabel network={wallet.network} vote={d.vote} /></button>
         {:else}
           <button class="linkish muted" onclick={() => (tab = "vote")}>Nobody: vote now</button>
         {/if}
