@@ -231,13 +231,15 @@ class AppState {
       for (const b of blocks.filter((b) => b.transactions > 0)) {
         const txs = await chain(net).blockTransactions(base, b.id);
         for (const tx of txs) {
-          for (const w of mine) {
-            if (!involves(tx, w.address)) continue;
-            touched.add(w.id);
-            const key = `${tx.id}:${w.id}`;
-            if (!this.events.some((e) => e.key === key)) {
-              this.events.push({ key, walletId: w.id, network: net, tx, row: describeTx(tx, w.address), at: Date.now() });
-            }
+          const hit = mine.filter((w) => involves(tx, w.address));
+          if (!hit.length) continue;
+          hit.forEach((w) => touched.add(w.id));
+          // one card per transaction: a transfer between your own wallets shows once, from the
+          // sending wallet ("Sent … to <your other wallet>"), not as a Sent and a Received card
+          const w = hit.find((x) => sameAddress(x.address, tx.sender)) ?? hit[0];
+          const key = tx.id;
+          if (!this.events.some((e) => e.key === key)) {
+            this.events.push({ key, walletId: w.id, network: net, tx, row: describeTx(tx, w.address), at: Date.now() });
           }
         }
       }

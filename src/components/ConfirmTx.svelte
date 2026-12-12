@@ -44,6 +44,21 @@
   let busy = $state(false);
   let error = $state("");
   let result = $state<{ id: string; accepted: boolean; message: string } | null>(null);
+  // an accepted transaction closes itself after 4 s (the "sent" toast keeps the explorer link);
+  // a rejected one stays open so its reason can be read
+  let closeIn = $state(0);
+  $effect(() => {
+    if (!result?.accepted) return;
+    closeIn = 4;
+    const t = setInterval(() => {
+      closeIn -= 1;
+      if (closeIn <= 0) {
+        clearInterval(t);
+        onclose();
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  });
 
   $effect(() => {
     if (evm) return;
@@ -157,7 +172,7 @@
           <Icon name="external" size={14} /> Open in explorer
         </button>
         <span class="spacer"></span>
-        <button class="btn primary" onclick={onclose}>Done</button>
+        <button class="btn primary" onclick={onclose}>Done{#if result.accepted && closeIn > 0}<span class="faint num">&nbsp;({closeIn})</span>{/if}</button>
       </div>
     </div>
   {:else}
