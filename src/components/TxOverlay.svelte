@@ -8,7 +8,7 @@
   import { app, type TxEvent } from "../lib/state.svelte";
   import { formatArk, formatFiat, shortAddress } from "../lib/format";
 
-  const SHOW_MS = 12000;
+  const SHOW_MS = 4000;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   function arm(e: TxEvent) {
