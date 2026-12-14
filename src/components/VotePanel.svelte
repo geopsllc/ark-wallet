@@ -38,19 +38,41 @@
     if (key) chain(wallet.network).delegate(app.apiUrl(wallet.network), key).then((d) => (current = d)).catch(() => {});
   });
 
-  async function load() {
-    loading = true;
-    error = "";
+  let loadedAt = 0;
+  /** `quiet`: a background re-read of the vote totals, with no spinner and no error banner */
+  async function load(quiet = false) {
+    if (!quiet) {
+      loading = true;
+      error = "";
+    }
+    loadedAt = Date.now();
     try {
       const r = await chain(wallet.network).delegates(app.apiUrl(wallet.network), page, search, active);
       list = r.data;
       pageCount = r.pageCount;
+      error = ""; // a successful re-read clears an earlier failure
+      // the card for the validator you vote for shows its totals too
+      const key = votedKey;
+      if (quiet && key) chain(wallet.network).delegate(app.apiUrl(wallet.network), key).then((d) => { if (key === votedKey) current = d; }).catch(() => {});
     } catch (e: any) {
-      error = String(e?.message ?? e);
+      if (!quiet) error = String(e?.message ?? e);
     } finally {
-      loading = false;
+      if (!quiet) loading = false;
     }
   }
+
+  // the vote totals follow the chain: re-read them as blocks arrive (at most every 30 s) ...
+  $effect(() => {
+    void app.height[wallet.network];
+    if (loadedAt && Date.now() - loadedAt >= 30_000) load(true);
+  });
+  // ... and at once when this wallet's own vote changes (a vote just went through)
+  let seenVote: string | null | undefined = undefined;
+  $effect(() => {
+    const k = votedKey;
+    if (seenVote !== undefined && k !== seenVote) load(true);
+    seenVote = k;
+  });
 
   $effect(() => {
     void page;
