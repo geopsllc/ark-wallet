@@ -71,7 +71,7 @@
           <b class="wname">{walletName(e)}</b>
           {#if e.row.votes}
             ·
-            {#each e.row.votes as v, i}{i > 0 ? " → " : ""}{v[0] === "+" ? "for " : "from "}<DelegateName network={e.network} publicKey={v.slice(1)} />{/each}
+            {#each e.row.votes.filter((v) => v.length > 1) as v, i}{i > 0 ? " " : ""}{v[0] === "+" ? "+" : "-"}<DelegateName network={e.network} publicKey={v.slice(1)} />{/each}
           {:else if e.row.counterparty}
             · {e.row.dir === "in" ? "from" : "to"} <PartyName network={e.network} address={e.row.counterparty} chars={6} />
           {/if}

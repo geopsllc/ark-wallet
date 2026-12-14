@@ -54,10 +54,10 @@ function describe(t: ApiTransaction, me: string, out: boolean, amt: bigint): TxR
         return { label: "Multipayment received", icon: "receive", dir: "in", amount: mine, counterparty: t.sender };
       }
       case 3: {
-        const votes: string[] = t.asset?.votes ?? [];
-        const label = votes.length === 2 ? "Switch vote" : votes[0]?.startsWith("+") ? "Vote" : "Unvote";
-        // Mainsail: vote() also replaces an earlier vote in the same transaction
-        return { label, icon: "vote", dir: "other", amount: 0n, votes };
+        // every vote is just "Vote", as in the explorers: the -name / +name after it say what it did
+        // (unvote first, then vote). Mainsail: vote() also replaces an earlier vote in the same transaction
+        const votes: string[] = [...(t.asset?.votes ?? [])].sort((a, b) => (a[0] === b[0] ? 0 : a[0] === "-" ? -1 : 1));
+        return { label: "Vote", icon: "vote", dir: "other", amount: 0n, votes };
       }
       case 1:
         return { label: "Second passphrase", icon: "key", dir: "other", amount: 0n };
