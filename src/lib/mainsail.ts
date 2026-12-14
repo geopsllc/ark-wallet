@@ -88,6 +88,8 @@ function mapValidator(v: any): Delegate {
 
 // ---------- ABI decoding (just what the transaction list needs) ----------
 
+/** keccak256("Unvoted(address,address)"): voter and validator, both in data */
+const UNVOTED_TOPIC = "0x6572af8bf9a0a86efb88dcc30011626a15c9c4603503aa4466a3f87a1867deef";
 const word = (d: string, i: number) => d.slice(8 + i * 64, 8 + (i + 1) * 64);
 const wordAt = (d: string, byteOffset: number) => d.slice(8 + byteOffset * 2, 8 + byteOffset * 2 + 64);
 const num = (w: string) => (w ? BigInt("0x" + w) : 0n);
@@ -171,8 +173,13 @@ function mapTx(t: any): ApiTransaction {
   };
   const set = (typeGroup: number, type: number, asset?: any) => Object.assign(tx, { typeGroup, type, asset });
   if (sameAddress(to, CONSENSUS)) {
-    if (sel === SEL.vote) set(1, 3, { votes: ["+" + addr(word(data, 0))] });
-    else if (sel === SEL.unvote) set(1, 3, { votes: ["-"] });
+    // the validator an unvote (or a vote that replaces an earlier one) removed is only in the
+    // receipt: the consensus contract's Unvoted(voter, validator) event (needs fullReceipt=true)
+    const unvoted = ((t.receipt?.logs ?? []) as any[])
+      .filter((l) => sameAddress(l.address, CONSENSUS) && String(l.topics?.[0]).toLowerCase() === UNVOTED_TOPIC)
+      .map((l) => "-" + addr(String(l.data ?? "").replace(/^0x/, "").slice(64, 128)));
+    if (sel === SEL.vote) set(1, 3, { votes: [...unvoted, "+" + addr(word(data, 0))] });
+    else if (sel === SEL.unvote) set(1, 3, { votes: unvoted.length ? unvoted : ["-"] });
     else if (sel === SEL.register || sel === SEL.registerLegacy) set(1, 2);
     else if (sel === SEL.update || sel === SEL.updateLegacy) set(MS_GROUP, MS_TYPE.validatorUpdate);
     else if (sel === SEL.resign) set(1, 7);
@@ -290,7 +297,7 @@ export const ms = {
     _knownTotal = 0,
   ): Promise<Paged<ApiTransaction>> {
     const suffix = filter === "all" ? "" : `/${filter}`;
-    const body = await get(base, `/wallets/${address}/transactions${suffix}?page=${page}&limit=${limit}&orderBy=timestamp:desc`);
+    const body = await get(base, `/wallets/${address}/transactions${suffix}?page=${page}&limit=${limit}&orderBy=timestamp:desc&fullReceipt=true`);
     const data = await checksumPayments((body.data as any[]).map(mapTx));
     return { data, totalCount: body.meta?.totalCount ?? data.length, pageCount: body.meta?.pageCount ?? 1 };
   },
@@ -355,7 +362,7 @@ export const ms = {
   async blockTransactions(base: string, blockId: string): Promise<ApiTransaction[]> {
     const out: ApiTransaction[] = [];
     for (let page = 1; page <= 10; page++) {
-      const body = await get(base, `/blocks/${blockId}/transactions?limit=100&page=${page}`, "background");
+      const body = await get(base, `/blocks/${blockId}/transactions?limit=100&page=${page}&fullReceipt=true`, "background");
       out.push(...(body.data as any[]).map(mapTx));
       if (!body.meta?.next) break;
     }
