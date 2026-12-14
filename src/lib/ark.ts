@@ -290,11 +290,18 @@ export const ark = {
     return body.data.block.height as number;
   },
 
-  /** Blocks in a height range (inclusive), lowest first. Fast (~0.15s) thanks to the height filter. */
+  /**
+   * Blocks in a height range (inclusive), lowest first, one /blocks/{height} each: since
+   * 2026-12-14 api.ark.io limits /blocks list queries (?height.from=…) to about one per 25 s per IP,
+   * while single blocks are not limited. The watcher asks for at most MAX_BLOCK_GAP (20). A block
+   * the API doesn't have yet is left out (the caller waits until every block is visible).
+   */
   async blocksInRange(base: string, from: number, to: number): Promise<{ id: string; height: number; transactions: number }[]> {
-    const body = await get(base, `/blocks?height.from=${from}&height.to=${to}&limit=100`, "background");
-    return (body.data as any[])
-      .map((b) => ({ id: b.id, height: b.height, transactions: b.transactions ?? 0 }))
+    const heights = Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+    const got = await Promise.all(heights.map((h) => get(base, `/blocks/${h}`, "background").catch(() => null)));
+    return got
+      .filter((b) => b?.data?.id)
+      .map((b) => ({ id: b.data.id, height: b.data.height, transactions: b.data.transactions ?? 0 }))
       .sort((a, b) => a.height - b.height);
   },
 
