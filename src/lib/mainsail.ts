@@ -228,6 +228,14 @@ async function checksumPayments(txs: ApiTransaction[]): Promise<ApiTransaction[]
 const DIRECTORY_TTL_MS = 10 * 60_000;
 const directories = new Map<string, { at: number; value: Promise<Delegate[]> }>();
 
+/**
+ * Registrations, resignations, usernames and votes change the directory: the block watcher passes
+ * every new block's transactions here so the next read sees them instead of a 10-minute-old list.
+ */
+export function noteBlockTransactions(base: string, txs: ApiTransaction[]) {
+  if (txs.some((t) => sameAddress(t.recipient ?? "", CONSENSUS) || sameAddress(t.recipient ?? "", USERNAMES))) directories.delete(base);
+}
+
 function validatorDirectory(base: string): Promise<Delegate[]> {
   const hit = directories.get(base);
   if (hit && Date.now() - hit.at < DIRECTORY_TTL_MS) return hit.value;

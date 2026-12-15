@@ -1,6 +1,6 @@
 import { backend } from "./backend";
 import { chain, sameAddress } from "./chain";
-import { ms } from "./mainsail";
+import { ms, noteBlockTransactions } from "./mainsail";
 import { fetchHistory, fetchPrice, type PriceInfo } from "./price";
 import { describeTx, involves, type TxRow } from "./txinfo";
 import { pickColor } from "./colors";
@@ -264,6 +264,7 @@ class AppState {
       const touched = new Set<string>();
       for (const b of blocks.filter((b) => b.transactions > 0)) {
         const txs = await chain(net).blockTransactions(base, b.id);
+        if (NETWORKS[net].family === "mainsail") noteBlockTransactions(base, txs);
         for (const tx of txs) {
           const hit = mine.filter((w) => involves(tx, w.address));
           if (!hit.length) continue;
@@ -446,10 +447,31 @@ class AppState {
   markBroadcast(address: string, nonce: string) {
     this.pendingNonce[address] = BigInt(nonce);
     const w = this.wallets.find((x) => sameAddress(x.address, address));
-    if (w) {
-      setTimeout(() => this.refreshWallet(w, "background"), 9000);
-      setTimeout(() => this.refreshWallet(w, "background"), 25000);
-    }
+    if (!w) return;
+    // Watch for the confirmation instead of guessing when it lands: read the wallet every 2 s
+    // (Core: 4 s, its API is shared and stricter) until its nonce moves, for up to a minute, then
+    // refresh it once. A block takes ~8 s, so the new state shows ~2 s after the block rather than
+    // whenever the block watcher's next poll or a fixed timer comes round.
+    const mainsail = isMainsail(w.network);
+    const every = mainsail ? 2000 : 4000;
+    const until = Date.now() + 60_000;
+    const sent = BigInt(nonce);
+    const check = async () => {
+      if (this.pendingNonce[w.address] !== sent) return; // confirmed and refreshed meanwhile, or a newer send took over
+      try {
+        const d = await chain(w.network).wallet(this.apiUrl(w.network), w.address, "background");
+        const n = BigInt(d.nonce);
+        if (mainsail ? n > sent : n >= sent) {
+          this.refreshWallet(w, "background");
+          return;
+        }
+      } catch {
+        // the next check (or the block watcher) covers it
+      }
+      if (Date.now() < until) setTimeout(check, every);
+      else this.refreshWallet(w, "background");
+    };
+    setTimeout(check, every);
   }
 
   // ---------- price ----------
