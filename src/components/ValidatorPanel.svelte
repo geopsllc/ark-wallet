@@ -216,7 +216,7 @@
     {#if v && !v.resigned}
       <div class="row">
         <span style="font-size:16px;font-weight:600">{v.username || shortAddress(wallet.address, 8)}</span>
-        {#if v.rank && v.rank <= net.activeProducers}<span class="badge green">Active · #{v.rank}</span>
+        {#if v.rank && v.rank <= app.producers(wallet.network)}<span class="badge green">Active · #{v.rank}</span>
         {:else if v.rank}<span class="badge warn">Standby · #{v.rank}</span>
         {:else}<span class="badge">Not ranked</span>{/if}
       </div>

@@ -3,7 +3,7 @@
 // on both. Amounts are converted from wei (18 decimals) to the app's 8-decimal arktoshi.
 import { backend } from "./backend";
 import { ApiError, get, trimBase, type Paged } from "./ark";
-import type { RetryMode } from "./retry";
+import { noteRateLimit, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
 import type { ApiTransaction, Delegate, WalletData } from "./types";
 
 export const CONSENSUS = "0x535B3D7A252fa034Ed71F0C53ec0C6F784cB64E1";
@@ -249,17 +249,33 @@ function validatorDirectory(base: string): Promise<Delegate[]> {
 // ---------- JSON-RPC ----------
 
 export class RpcError extends Error {
-  constructor(message: string, public data?: string) {
+  /** an answer from the node (a revert, a bad call: 400, not retried) or its HTTP status */
+  constructor(message: string, public data?: string, public status = 400) {
     super(message);
   }
 }
 
 let rpcId = 0;
+/**
+ * One JSON-RPC call. Since rc.10 the node queues JSON-RPC requests and may answer 429: that puts the
+ * host on the shared cooldown (lib/retry.ts) and is retried like any other read.
+ */
 async function rpc(rpcBase: string, method: string, params: unknown[]): Promise<any> {
-  const res = await backend.httpPost(trimBase(rpcBase), { jsonrpc: "2.0", id: ++rpcId, method, params });
+  const url = trimBase(rpcBase);
+  return withRetry(async () => {
+    await respectCooldown(url);
+    const res = await backend.httpPost(url, { jsonrpc: "2.0", id: ++rpcId, method, params });
+    if (res.status === 429) {
+      noteRateLimit(url, res.retryAfter);
+      throw new RateLimitError(res.retryAfter ?? 30);
+    }
+    return rpcResult(res);
+  });
+}
+function rpcResult(res: { status: number; body?: any }): any {
   const body = res.body ?? {};
   if (body.error) throw new RpcError(String(body.error.message ?? "RPC error"), body.error.data);
-  if (res.status < 200 || res.status >= 300) throw new RpcError(`RPC error ${res.status}`);
+  if (res.status < 200 || res.status >= 300) throw new RpcError(`RPC error ${res.status}`, undefined, res.status);
   return body.result;
 }
 
@@ -272,7 +288,9 @@ export interface CallInfo {
   data: string;
 }
 
-const legacyAbi = new Map<string, Promise<boolean>>();
+// the answer can change under a running app (testnet reset to rc.10 on 2026-12-15): asked again after 10 min
+const legacyAbi = new Map<string, { at: number; p: Promise<boolean> }>();
+const LEGACY_ABI_TTL_MS = 10 * 60_000;
 
 export const ms = {
   async wallet(base: string, address: string, mode: RetryMode = "interactive"): Promise<WalletData> {
@@ -297,7 +315,14 @@ export const ms = {
     _knownTotal = 0,
   ): Promise<Paged<ApiTransaction>> {
     const suffix = filter === "all" ? "" : `/${filter}`;
-    const body = await get(base, `/wallets/${address}/transactions${suffix}?page=${page}&limit=${limit}&orderBy=timestamp:desc&fullReceipt=true`);
+    let body: any;
+    try {
+      body = await get(base, `/wallets/${address}/transactions${suffix}?page=${page}&limit=${limit}&orderBy=timestamp:desc&fullReceipt=true`);
+    } catch (e) {
+      // an address the chain has never seen (every one after a testnet reset) is "Wallet not found": no history yet
+      if (e instanceof ApiError && e.status === 404) return { data: [], totalCount: 0, pageCount: 1 };
+      throw e;
+    }
     const data = await checksumPayments((body.data as any[]).map(mapTx));
     return { data, totalCount: body.meta?.totalCount ?? data.length, pageCount: body.meta?.pageCount ?? 1 };
   },
@@ -347,6 +372,16 @@ export const ms = {
     };
   },
 
+  /**
+   * The chain's identity and shape from the node: `epoch` changes when a testnet is reset (rc.10:
+   * 2026-12-15, same chain id and nethash as before), `seats` is the milestone's roundValidators.
+   */
+  async chainInfo(base: string): Promise<{ epoch: string; seats: number | null }> {
+    const cfg = await get(base, "/node/configuration", "background");
+    const n = Number(cfg.data?.constants?.roundValidators);
+    return { epoch: String(cfg.data?.constants?.epoch ?? ""), seats: Number.isInteger(n) && n > 0 ? n : null };
+  },
+
   async tipHeight(base: string): Promise<number> {
     const body = await get(base, "/blockchain", "background");
     return body.data.block.number as number;
@@ -384,6 +419,11 @@ export const ms = {
   /** Post a signed transaction (RLP hex) to the transaction API. */
   async broadcast(txBase: string, serialized: string): Promise<{ accepted: boolean; message: string }> {
     const res = await backend.httpPost(trimBase(txBase) + "/transactions", { transactions: [serialized] });
+    // rc.10 limits posted transactions per IP: say when it can be sent again (nothing was accepted)
+    if (res.status === 429) {
+      const secs = Math.max(1, Math.ceil(res.retryAfter ?? 30));
+      return { accepted: false, message: `Too many transactions sent from this connection: the network accepts more in about ${secs}s. Nothing was sent; try again then.` };
+    }
     const body = res.body ?? {};
     const accepted: unknown[] = body?.data?.accept ?? [];
     if (res.status >= 200 && res.status < 300 && accepted.length > 0) {
@@ -410,7 +450,8 @@ export const ms = {
    * (InvalidFee / InvalidProofOfPossession), the old one reverts without data (no such function).
    */
   legacyValidatorAbi(rpcBase: string): Promise<boolean> {
-    let p = legacyAbi.get(rpcBase);
+    const hit = legacyAbi.get(rpcBase);
+    let p = hit && Date.now() - hit.at < LEGACY_ABI_TTL_MS ? hit.p : undefined;
     if (!p) {
       const pk = "11".repeat(48);
       const pop = "22".repeat(96);
@@ -424,7 +465,7 @@ export const ms = {
         },
       );
       p.catch(() => legacyAbi.delete(rpcBase));
-      legacyAbi.set(rpcBase, p);
+      legacyAbi.set(rpcBase, { at: Date.now(), p });
     }
     return p;
   },

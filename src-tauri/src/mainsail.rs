@@ -836,6 +836,50 @@ mod tests {
         }
     }
 
+    /// rc.10 testnet (reset 2026-12-15): its genesis updateValidator(bytes,bytes) transactions rebuild
+    /// to their hash and sender with this encoding, are low-S, and carry a proof of possession that
+    /// verifies over chainId ‖ sender ‖ BLS key, as proof_of_possession() builds it.
+    #[test]
+    fn matches_rc10_testnet_transactions() {
+        use blst::min_pk::{PublicKey, Signature};
+        let path = format!("{}/tests/fixtures/mainsail/testnet-rc10.json", env!("CARGO_MANIFEST_DIR"));
+        let txs: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(!txs.is_empty());
+        let half_n = hex::decode("7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0").unwrap();
+        for t in txs {
+            let data = hex::decode(t["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+            let tx = EvmTx {
+                chain_id: 11812,
+                nonce: num(&t["nonce"]) as u64,
+                gas_price: num(&t["gasPrice"]),
+                gas_limit: num(&t["gas"]) as u64,
+                to: parse_address(t["to"].as_str().unwrap()).unwrap(),
+                value: num(&t["value"]),
+                data: data.clone(),
+            };
+            let sig = hex::decode(t["signature"].as_str().unwrap()).unwrap();
+            let mut rs = [0u8; 64];
+            rs.copy_from_slice(&sig[..64]);
+            assert!(sig[64] <= 1, "recovery id is 0/1");
+            assert!(rs[32..] <= half_n[..], "low-S");
+            assert_eq!(hex::encode(keccak(&tx.signed_rlp(&rs, sig[64], None))), t["hash"].as_str().unwrap());
+            let pk = recover(&tx.signing_hash(), &rs, sig[64]).unwrap();
+            assert_eq!(hex::encode(pk), t["senderPublicKey"].as_str().unwrap());
+            // updateValidator(bytes pk, bytes pop): selector, two offsets, then each length + data
+            assert_eq!(hex::encode(&data[..4]), "8f062626");
+            let word = |i: usize| u128::from_be_bytes(data[4 + i + 16..4 + i + 32].try_into().unwrap()) as usize;
+            let (o1, o2) = (word(0), word(32));
+            let bls_pk = &data[4 + o1 + 32..4 + o1 + 32 + word(o1)];
+            let pop = &data[4 + o2 + 32..4 + o2 + 32 + word(o2)];
+            let sender = parse_address(t["from"].as_str().unwrap()).unwrap();
+            let mut msg = word_uint(11812).to_vec();
+            msg.extend_from_slice(&sender);
+            msg.extend_from_slice(bls_pk);
+            let ok = Signature::from_bytes(pop).unwrap().verify(true, &msg, POP_DST, &[], &PublicKey::from_bytes(bls_pk).unwrap(), true);
+            assert_eq!(ok, blst::BLST_ERROR::BLST_SUCCESS, "rc.10 proof of possession verifies");
+        }
+    }
+
     #[test]
     fn legacy_registration_encoding() {
         let req = CallRequest { kind: "validatorRegistration".into(), amount: Some("25000000000".into()), bls: Some(([7u8; 48], None)), legacy_registration: true, ..Default::default() };

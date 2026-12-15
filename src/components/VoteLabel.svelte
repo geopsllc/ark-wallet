@@ -1,6 +1,6 @@
 <script lang="ts">
   // The delegate / validator a wallet votes for, by name. When it is resigned or ranked outside the
-  // forging set (51 on ARK mainnet, 53 on Mainsail), it produces no blocks and the vote earns
+  // forging set (51 on ARK mainnet; on Mainsail the node's roundValidators), it produces no blocks and the vote earns
   // nothing: the label turns amber with a warning sign and says why.
   import Icon from "./Icon.svelte";
   import { app } from "../lib/state.svelte";
@@ -10,7 +10,7 @@
   /** `vote`: the delegate's public key (Core) or the validator's address (Mainsail) */
   let { network, vote, compact = false }: { network: NetworkId; vote: string; compact?: boolean } = $props();
 
-  const top = $derived(NETWORKS[network].activeProducers);
+  const top = $derived(app.producers(network));
   let who = $state<Delegate | null>(null);
   let forging = $state<Delegate[] | null>(null);
 
@@ -22,7 +22,7 @@
     const hit = sets.get(base);
     if (hit && Date.now() - hit.at < TTL) return hit.p;
     const p = chain(n)
-      .delegates(base, 1, "", NETWORKS[n].activeProducers)
+      .delegates(base, 1, "", app.producers(n))
       .then((r) => r.data);
     p.catch(() => sets.delete(base));
     sets.set(base, { at: Date.now(), p });

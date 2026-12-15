@@ -16,8 +16,8 @@
   const data = $derived(app.data[wallet.address]);
   const votedKey = $derived(data?.vote ?? null);
   const evm = $derived(net.family === "mainsail");
-  /** active forging / validating set: 51 delegates on Core, 53 validators on Mainsail; one page shows all of them */
-  const active = $derived(net.activeProducers);
+  /** active forging / validating set: 51 delegates on Core; on Mainsail what the node's roundValidators says (51 on the rc.10 testnet); one page shows all of them */
+  const active = $derived(app.producers(wallet.network));
   const who = $derived(net.producer);
   const Who = $derived(who[0].toUpperCase() + who.slice(1));
   const isMine = (key: string) => (evm ? sameAddress(key, votedKey) : key === votedKey);

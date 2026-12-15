@@ -1,5 +1,6 @@
 import { backend } from "./backend";
 import { chain, sameAddress } from "./chain";
+import { ms } from "./mainsail";
 import { fetchHistory, fetchPrice, type PriceInfo } from "./price";
 import { describeTx, involves, type TxRow } from "./txinfo";
 import { pickColor } from "./colors";
@@ -113,6 +114,13 @@ class AppState {
   toasts = $state<Toast[]>([]);
   events = $state<TxEvent[]>([]);
   height = $state<Partial<Record<NetworkId, number>>>({});
+  /** validators seated per round, from the node where it says (Mainsail milestones change it) */
+  seats = $state<Partial<Record<NetworkId, number>>>({});
+  private seatsAt: Partial<Record<NetworkId, number>> = {};
+  private epoch: Partial<Record<NetworkId, string>> = {};
+  producers(n: NetworkId): number {
+    return this.seats[n] ?? NETWORKS[n].activeProducers;
+  }
   private lastHeight: Partial<Record<NetworkId, number>> = {};
   private watching: Partial<Record<NetworkId, boolean>> = {};
   private watchTimer: ReturnType<typeof setInterval> | null = null;
@@ -205,12 +213,38 @@ class AppState {
     this.watchTimer = setInterval(tick, BLOCK_POLL_MS);
   }
 
-  private async watchNetwork(net: NetworkId) {
+  /** The network was reset under a running app: forget what was learned on the old chain and reload. */
+  private chainReset(net: NetworkId) {
+    const mine = this.wallets.filter((w) => w.network === net);
+    for (const w of mine) delete this.pendingNonce[w.address];
+    this.lastHeight[net] = undefined;
+    this.seatsAt[net] = 0;
+    mine.forEach((w) => this.refreshWallet(w, "background"));
+  }
+
+    private async watchNetwork(net: NetworkId) {
     if (this.watching[net]) return;
     this.watching[net] = true;
     try {
       const base = this.apiUrl(net);
+      if (NETWORKS[net].family === "mainsail" && Date.now() - (this.seatsAt[net] ?? 0) > 10 * 60_000) {
+        this.seatsAt[net] = Date.now();
+        ms.chainInfo(base)
+          .then(({ epoch, seats }) => {
+            if (seats) this.seats[net] = seats;
+            const was = this.epoch[net];
+            this.epoch[net] = epoch;
+            if (was !== undefined && epoch && was !== epoch) this.chainReset(net);
+          })
+          .catch(() => (this.seatsAt[net] = 0));
+      }
       const newest = await chain(net).tipHeight(base);
+      if (newest < (this.lastHeight[net] ?? 0)) {
+        // the chain went backwards: a reset (or a different node behind the URL)
+        this.chainReset(net);
+        this.lastHeight[net] = newest;
+        return;
+      }
       const prev = this.lastHeight[net];
       this.height[net] = newest;
       if (prev === undefined || newest <= prev) {
