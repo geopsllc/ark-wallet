@@ -157,6 +157,12 @@ async fn ms_build_transaction(mut request: MsSign) -> Result<mainsail::SignedTx,
     .map_err(|e| e.to_string())?
 }
 
+/// Whether passphrases can be saved on this system (the macOS Keychain only, for now).
+#[tauri::command]
+fn ms_passphrase_supported() -> bool {
+    cfg!(target_os = "macos")
+}
+
 /// Which of these testnet wallets have a passphrase saved in the Keychain.
 #[tauri::command]
 fn ms_passphrase_saved(addresses: Vec<String>) -> Vec<bool> {
@@ -487,6 +493,7 @@ pub fn run() {
             ms_address_from_public_key,
             ms_describe_call,
             ms_build_transaction,
+            ms_passphrase_supported,
             ms_passphrase_saved,
             ms_passphrase_forget,
             ms_validator_public_key,

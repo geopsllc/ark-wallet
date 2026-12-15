@@ -60,15 +60,20 @@
   let passphrase = $state("");
   let secondPassphrase = $state("");
   // testnet only: a passphrase the user saved in the Keychain, or the choice to save the one typed now
-  const canSave = $derived(net.chainId === 11812 && "__TAURI_INTERNALS__" in window);
+  // saving needs the macOS Keychain: Windows and Linux never see the option
+  let supported = $state(false);
+  const canSave = $derived(supported && net.chainId === 11812);
   let saved = $state(false);
   let useSaved = $state(false);
   let remember = $state(false);
   $effect(() => {
-    if (!canSave) return;
+    if (net.chainId !== 11812 || !("__TAURI_INTERNALS__" in window)) return;
     backend
-      .msPassphraseSaved([wallet.address])
-      .then(([s]) => {
+      .msPassphraseSupported()
+      .then(async (ok) => {
+        if (!ok) return;
+        const [s] = await backend.msPassphraseSaved([wallet.address]);
+        supported = true;
         saved = useSaved = !!s;
       })
       .catch(() => {});
