@@ -47,7 +47,12 @@ export const backend = {
   msAddressFromPublicKey: (publicKey: string) => invoke<string>("ms_address_from_public_key", { publicKey }),
   msDescribeCall: (request: Record<string, unknown>) =>
     invoke<{ to: string; value: string; data: string }>("ms_describe_call", { request }),
-  msBuildTransaction: (request: Record<string, unknown>) => invoke<MsSignedTx>("ms_build_transaction", { request }),
+  /** useSaved signs with the testnet passphrase saved in the Keychain; remember saves `passphrase` there once it signs */
+  msBuildTransaction: (request: Record<string, unknown> & { useSaved?: boolean; remember?: boolean }) =>
+    invoke<MsSignedTx>("ms_build_transaction", { request }),
+  /** which of these testnet wallets have a passphrase saved in the Keychain */
+  msPassphraseSaved: (addresses: string[]) => invoke<boolean[]>("ms_passphrase_saved", { addresses }),
+  msPassphraseForget: (address: string) => invoke<void>("ms_passphrase_forget", { address }),
   msValidatorPublicKey: (passphrase: string) => invoke<string>("ms_validator_public_key", { passphrase }),
   msSignMessage: (message: string, passphrase: string, expectedAddress: string) =>
     invoke<{ message: string; publicKey: string; signature: string }>("ms_sign_message", { message, passphrase, expectedAddress }),

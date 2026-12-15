@@ -121,9 +121,137 @@ fn ms_describe_call(request: mainsail::CallRequest) -> Result<mainsail::Call, St
     mainsail::describe_call(request)
 }
 
+/// A transaction to sign, optionally with (or saving) the wallet's testnet passphrase kept in
+/// the Keychain (see `vault`).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MsSign {
+    #[serde(flatten)]
+    request: mainsail::BuildRequest,
+    #[serde(default)]
+    use_saved: bool,
+    #[serde(default)]
+    remember: bool,
+}
+
+/// Off the main thread: reading the Keychain may show its own access prompt.
 #[tauri::command]
-fn ms_build_transaction(mut request: mainsail::BuildRequest) -> Result<mainsail::SignedTx, String> {
-    mainsail::build_and_sign(&mut request)
+async fn ms_build_transaction(mut request: MsSign) -> Result<mainsail::SignedTx, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = &mut request.request;
+        if request.use_saved || request.remember {
+            vault::check_testnet(r.chain_id, &r.expected_address)?;
+        }
+        if request.use_saved {
+            r.passphrase.zeroize();
+            r.passphrase = vault::load(&r.expected_address)?;
+        }
+        let signed = mainsail::build_and_sign(r)?;
+        // build_and_sign has checked the passphrase belongs to the wallet, so only a working one is saved
+        if request.remember && !request.use_saved {
+            vault::save(&r.expected_address, &r.passphrase)?;
+        }
+        Ok(signed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Which of these testnet wallets have a passphrase saved in the Keychain.
+#[tauri::command]
+fn ms_passphrase_saved(addresses: Vec<String>) -> Vec<bool> {
+    addresses.iter().map(|a| vault::has(a)).collect()
+}
+
+/// Deletes a wallet's saved passphrase (nothing to do when there is none).
+#[tauri::command]
+fn ms_passphrase_forget(address: String) -> Result<(), String> {
+    vault::forget(&address)
+}
+
+/// Testnet passphrases the user chose to save, in the login Keychain (macOS only): one generic
+/// password per Mainsail testnet address. Mainnet passphrases are never saved.
+mod vault {
+    use zeroize::Zeroize;
+
+    const SERVICE: &str = "ARK Wallet testnet passphrase";
+    const TESTNET_CHAIN_ID: u64 = 11812;
+
+    fn key(address: &str) -> Result<String, String> {
+        let a = address.trim();
+        if !(a.len() == 42 && a.starts_with("0x") && a[2..].chars().all(|c| c.is_ascii_hexdigit())) {
+            return Err("Only Mainsail testnet passphrases can be saved".into());
+        }
+        Ok(a.to_ascii_lowercase())
+    }
+
+    pub fn check_testnet(chain_id: u64, address: &str) -> Result<(), String> {
+        if chain_id != TESTNET_CHAIN_ID {
+            return Err("Saved passphrases are for testnet only".into());
+        }
+        key(address).map(|_| ())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn save(address: &str, passphrase: &str) -> Result<(), String> {
+        let mut words = passphrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        let r = security_framework::passwords::set_generic_password(SERVICE, &key(address)?, words.as_bytes())
+            .map_err(|e| format!("Could not save the passphrase in the Keychain: {e}"));
+        words.zeroize();
+        r
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn load(address: &str) -> Result<String, String> {
+        let mut bytes = security_framework::passwords::get_generic_password(SERVICE, &key(address)?)
+            .map_err(|_| "No saved passphrase for this wallet")?;
+        let r = String::from_utf8(bytes.clone()).map_err(|_| "The saved passphrase is unreadable".to_string());
+        bytes.zeroize();
+        r
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn has(address: &str) -> bool {
+        load(address).map(|mut p| p.zeroize()).is_ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn forget(address: &str) -> Result<(), String> {
+        match security_framework::passwords::delete_generic_password(SERVICE, &key(address)?) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == -25300 => Ok(()), // errSecItemNotFound
+            Err(e) => Err(format!("Could not delete the saved passphrase: {e}")),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn save(_: &str, _: &str) -> Result<(), String> {
+        Err("Saving passphrases needs the macOS Keychain".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn load(_: &str) -> Result<String, String> {
+        Err("Saving passphrases needs the macOS Keychain".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn has(_: &str) -> bool {
+        false
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn forget(_: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn only_testnet_addresses() {
+            let a = "0x7783464d965A1E6a13B19b8222C56C53d32414ad";
+            assert!(super::check_testnet(11812, a).is_ok());
+            assert!(super::check_testnet(1, a).is_err());
+            assert!(super::check_testnet(11812, "AN9NiarjAVwGiaXPjM9dxJZEEBC93txSup").is_err());
+            assert_eq!(super::key(a).unwrap(), a.to_ascii_lowercase());
+        }
+    }
 }
 
 #[tauri::command]
@@ -359,6 +487,8 @@ pub fn run() {
             ms_address_from_public_key,
             ms_describe_call,
             ms_build_transaction,
+            ms_passphrase_saved,
+            ms_passphrase_forget,
             ms_validator_public_key,
             ms_sign_message,
             ms_verify_message,

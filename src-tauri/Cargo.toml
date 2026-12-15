@@ -45,3 +45,5 @@ strip = true
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "block2"] }
 block2 = "0.6"
+# testnet passphrases the user chose to save: the login Keychain
+security-framework = "3"

@@ -59,6 +59,29 @@
   let customGwei = $state("");
   let passphrase = $state("");
   let secondPassphrase = $state("");
+  // testnet only: a passphrase the user saved in the Keychain, or the choice to save the one typed now
+  const canSave = $derived(net.chainId === 11812 && "__TAURI_INTERNALS__" in window);
+  let saved = $state(false);
+  let useSaved = $state(false);
+  let remember = $state(false);
+  $effect(() => {
+    if (!canSave) return;
+    backend
+      .msPassphraseSaved([wallet.address])
+      .then(([s]) => {
+        saved = useSaved = !!s;
+      })
+      .catch(() => {});
+  });
+  async function forgetSaved() {
+    try {
+      await backend.msPassphraseForget(wallet.address);
+      saved = useSaved = false;
+      app.toast("ok", "Saved passphrase deleted");
+    } catch (e: any) {
+      error = String(e?.message ?? e);
+    }
+  }
   let busy = $state(false);
   let error = $state("");
   let result = $state<{ id: string; accepted: boolean; message: string } | null>(null);
@@ -144,7 +167,7 @@
   const gwei = (p: bigint) => `${(Number(p) / 1e9).toLocaleString(undefined, { maximumFractionDigits: 3 })} gwei`;
 
   const canSubmit = $derived(
-    !busy && !!call && gasLimit !== null && gasPrice !== null && !priceTooLow && !insufficient && passphrase.trim().length > 0 &&
+    !busy && !!call && gasLimit !== null && gasPrice !== null && !priceTooLow && !insufficient && (useSaved || passphrase.trim().length > 0) &&
       (!hasSecond || secondPassphrase.trim().length > 0) && (!isValidatorKey(call.kind) || validatorPassphrase.trim().length > 0),
   );
 
@@ -160,12 +183,15 @@
         nonce,
         gasPrice: gasPrice.toString(),
         gasLimit: String(gasLimit),
-        passphrase,
+        passphrase: useSaved ? "" : passphrase,
+        useSaved,
+        remember: canSave && !useSaved && remember,
         secondPassphrase: hasSecond ? secondPassphrase : null,
         validatorPassphrase: isValidatorKey(call.kind) ? validatorPassphrase : null,
         expectedAddress: wallet.address,
         expectedSecondPublicKey: data?.secondPublicKey ?? null,
       });
+      if (canSave && !useSaved && remember) saved = true;
       passphrase = "";
       secondPassphrase = "";
       const res = await ms.broadcast(app.txApiUrl(wallet.network), signed.serialized);
@@ -278,17 +304,42 @@
         {/if}
       {/if}
 
-      <label class="field">
-        Passphrase
-        <SecretInput bind:value={passphrase} autofocus />
-      </label>
+      {#if useSaved}
+        <div class="saved row">
+          <Icon name="key" size={15} />
+          <span>Signing with the passphrase saved in your Keychain</span>
+          <span class="spacer"></span>
+          <button class="btn small ghost" onclick={() => (useSaved = false)}>Type it instead</button>
+          <button class="btn small ghost danger" title="Delete the saved passphrase from the Keychain" onclick={forgetSaved}>Forget</button>
+        </div>
+      {:else}
+        <label class="field">
+          Passphrase
+          <SecretInput bind:value={passphrase} autofocus />
+        </label>
+        {#if canSave && !saved}
+          <label class="check small">
+            <input type="checkbox" bind:checked={remember} />
+            Save it in the Keychain on this Mac (testnet only)
+          </label>
+        {:else if saved}
+          <button class="btn small ghost" style="align-self:flex-start" onclick={() => (useSaved = true)}><Icon name="key" size={13} /> Use the saved passphrase</button>
+        {/if}
+      {/if}
       {#if hasSecond}
         <label class="field">
           Second passphrase
           <SecretInput bind:value={secondPassphrase} placeholder="This wallet requires its second passphrase" />
         </label>
       {/if}
-      <div class="faint small row"><Icon name="lock" size={13} /> Passphrases are used only to sign this transaction and are never saved.</div>
+      <div class="faint small row">
+        <Icon name="lock" size={13} />
+        {#if useSaved || remember}
+          The passphrase stays in the macOS Keychain and is read only to sign.{hasSecond || (call && isValidatorKey(call.kind)) ? " Second and validator passphrases are never saved." : ""}
+        {:else}
+          Passphrases are used only to sign this transaction and are never saved.
+        {/if}
+      </div>
 
       {#if error}<div class="notice error">{error}</div>{/if}
 
@@ -304,6 +355,25 @@
 </Modal>
 
 <style>
+  .saved {
+    gap: 8px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 13px;
+  }
+  .saved span:not(.spacer) {
+    color: var(--text);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    cursor: pointer;
+  }
   .summary {
     background: var(--input);
     border: 1px solid var(--border);
