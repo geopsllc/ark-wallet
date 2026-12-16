@@ -4,7 +4,7 @@
 import { hasNames, knownName, rememberNames } from "./names";
 import { backend } from "./backend";
 import { ApiError, get, trimBase, type Paged } from "./ark";
-import { noteRateLimit, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
+import { isAlreadyKnown, noteRateLimit, postWithRetry, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
 import type { ApiTransaction, Delegate, WalletData } from "./types";
 
 export const CONSENSUS = "0x535B3D7A252fa034Ed71F0C53ec0C6F784cB64E1";
@@ -434,7 +434,7 @@ export const ms = {
 
   /** Post a signed transaction (RLP hex) to the transaction API. */
   async broadcast(txBase: string, serialized: string): Promise<{ accepted: boolean; message: string }> {
-    const res = await backend.httpPost(trimBase(txBase) + "/transactions", { transactions: [serialized] });
+    const { res, retried } = await postWithRetry(() => backend.httpPost(trimBase(txBase) + "/transactions", { transactions: [serialized] }));
     // rc.10 limits posted transactions per IP: say when it can be sent again (nothing was accepted)
     if (res.status === 429) {
       const secs = Math.max(1, Math.ceil(res.retryAfter ?? 30));
@@ -447,6 +447,8 @@ export const ms = {
     }
     const errs = body?.errors ?? {};
     const first: any = Object.values(errs)[0];
+    // an earlier post that only looked failed (a 502 on its way back) got it there
+    if (retried && first && isAlreadyKnown(first)) return { accepted: true, message: "Transaction accepted by the network" };
     const msg = (first && (Array.isArray(first) ? first.map((e: any) => e.message).join("; ") : first.message)) || body?.message || `Node responded with status ${res.status}`;
     return { accepted: false, message: msg };
   },

@@ -1,6 +1,6 @@
 import { hasNames, knownName, rememberNames } from "./names";
 import { backend } from "./backend";
-import { noteRateLimit, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
+import { isAlreadyKnown, noteRateLimit, postWithRetry, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
 import type { ApiTransaction, Delegate, WalletData } from "./types";
 
 export class ApiError extends Error {
@@ -339,7 +339,7 @@ export const ark = {
   },
 
   async broadcast(base: string, tx: Record<string, any>): Promise<{ accepted: boolean; message: string }> {
-    const res = await backend.httpPost(trimBase(base) + "/transactions", { transactions: [tx] });
+    const { res, retried } = await postWithRetry(() => backend.httpPost(trimBase(base) + "/transactions", { transactions: [tx] }));
     const body = res.body ?? {};
     const id = tx.id as string;
     const accepted: string[] = body?.data?.accept ?? [];
@@ -347,6 +347,8 @@ export const ark = {
       return { accepted: true, message: "Transaction accepted by the network" };
     }
     const err = body?.errors?.[id];
+    // an earlier post that only looked failed (a 502 on its way back) got it there
+    if (retried && err && isAlreadyKnown(err)) return { accepted: true, message: "Transaction accepted by the network" };
     const msg =
       (err && (Array.isArray(err) ? err.map((e: any) => e.message).join("; ") : err.message)) ||
       body?.message ||

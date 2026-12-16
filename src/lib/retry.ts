@@ -109,3 +109,34 @@ export async function withRetry<T>(fn: () => Promise<T>, mode: RetryMode = "inte
     }
   }
 }
+
+// ---------- sending a signed transaction ----------
+
+const SEND_WAITS = [300, 1000, 2000, 4000];
+
+/**
+ * Posts a signed transaction, posting the very same bytes again after a network error or a 502 /
+ * 503 / 504. That is safe: it is the same transaction (same id and nonce), so the network applies it
+ * at most once. `retried` says whether an earlier post may have reached the node already.
+ */
+export async function postWithRetry<R extends { status: number }>(post: () => Promise<R>): Promise<{ res: R; retried: boolean }> {
+  const unsure = "It may still have reached the network: check this wallet's transactions before sending it again.";
+  let retried = false;
+  for (let i = 0; ; i++) {
+    try {
+      const res = await post();
+      if (!GATEWAY.has(res.status)) return { res, retried };
+      if (i >= SEND_WAITS.length) throw new Error(`The API answered ${res.status} (its gateway could not reach a node) ${SEND_WAITS.length + 1} times. ${unsure}`);
+    } catch (e: any) {
+      if (i >= SEND_WAITS.length) throw e instanceof Error && e.message.includes(unsure) ? e : new Error(`${e?.message ?? e}. ${unsure}`);
+    }
+    retried = true;
+    await sleep(SEND_WAITS[i]);
+  }
+}
+
+/** A rejection that only says the node has this transaction already (in its pool or in a block). */
+export function isAlreadyKnown(err: unknown): boolean {
+  const text = typeof err === "string" ? err : JSON.stringify(err ?? "");
+  return /duplicate|already (in|exists in) (the )?pool|already (been )?forged|ERR_DUPLICATE|ERR_FORGED|already known/i.test(text);
+}
