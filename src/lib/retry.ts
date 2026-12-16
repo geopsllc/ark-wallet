@@ -8,16 +8,25 @@
  * - 429 (200 requests per 60s per IP) comes with Retry-After in seconds. Retrying sooner is
  *   pointless, so the host is put on cooldown: short waits (<= 3s) are absorbed, longer ones
  *   fail fast with a RateLimitError that says when to try again.
- * - Background work (block watcher, periodic refresh) does not retry at all: the next poll
- *   catches up, and it must not compete with what the user is looking at.
+ * - Background work (block watcher, periodic refresh) does not retry server errors or network
+ *   errors: the next poll catches up, and it must not compete with what the user is looking at.
+ * - 502 / 503 / 504 from the load balancer are instant and usually gone on the next try: a few
+ *   quick retries, background included (see GATEWAY).
  */
 
 export type RetryMode = "interactive" | "background";
 
-const PLAN: Record<RetryMode, { server: number[]; network: number[] }> = {
-  interactive: { server: [300, 1000], network: [500, 1500] },
-  background: { server: [], network: [] },
+const PLAN: Record<RetryMode, { server: number[]; network: number[]; gateway: number[] }> = {
+  interactive: { server: [300, 1000], network: [500, 1500], gateway: [200, 500, 1000, 2000] },
+  background: { server: [], network: [], gateway: [300, 1000] },
 };
+
+/**
+ * 502 / 503 / 504 come from the load balancer in front of the API (Cloudflare), at once, when it
+ * picked a backend that is down (2026-12-16: about 1 in 4 requests on api.ark.io). Another try
+ * usually reaches a working backend, so these are retried quickly, in the background too.
+ */
+const GATEWAY = new Set([502, 503, 504]);
 
 /** Longest rate-limit wait that is absorbed silently instead of reported. */
 const MAX_SILENT_WAIT_MS = 3000;
@@ -69,6 +78,7 @@ export async function withRetry<T>(fn: () => Promise<T>, mode: RetryMode = "inte
   const plan = PLAN[mode];
   let serverTries = 0;
   let networkTries = 0;
+  let gatewayTries = 0;
   let rateTries = 0;
   for (;;) {
     try {
@@ -87,6 +97,9 @@ export async function withRetry<T>(fn: () => Promise<T>, mode: RetryMode = "inte
       if (status === undefined) {
         if (networkTries >= plan.network.length) throw e;
         await sleep(plan.network[networkTries++]);
+      } else if (GATEWAY.has(status)) {
+        if (gatewayTries >= plan.gateway.length) throw e;
+        await sleep(plan.gateway[gatewayTries++]);
       } else if (status >= 500) {
         if (serverTries >= plan.server.length) throw e;
         await sleep(plan.server[serverTries++]);

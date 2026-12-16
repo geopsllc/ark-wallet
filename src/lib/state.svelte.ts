@@ -104,6 +104,10 @@ class AppState {
   data = $state<Record<string, WalletData>>({});
   errors = $state<Record<string, string>>({});
   loading = $state<Record<string, boolean>>({});
+  /** wallets loaded since launch; the others are retried until they load */
+  private fresh = new Set<string>();
+  private retryIn: Record<string, number> = {};
+  private retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** highest nonce we broadcast per address but the API may not reflect yet */
   pendingNonce = $state<Record<string, bigint>>({});
 
@@ -195,6 +199,11 @@ class AppState {
       this.toast("error", `Could not load saved data: ${e}`);
     }
     this.loaded = true;
+    // last loaded figures show at once (and stay if a first load fails); the load below replaces them
+    for (const w of this.wallets) {
+      const d = lastData()[w.address];
+      if (d && !this.data[w.address]) this.data[w.address] = d;
+    }
     this.refreshAll();
     this.refreshPrice();
     this.restartTimer();
@@ -405,6 +414,9 @@ class AppState {
       const d = await chain(w.network).wallet(this.apiUrl(w.network), w.address, mode);
       this.data[w.address] = d;
       delete this.errors[w.address];
+      this.fresh.add(w.address);
+      delete this.retryIn[w.address];
+      rememberData(d);
       let changed = false;
       if (d.publicKey && !w.publicKey) {
         w.publicKey = d.publicKey;
@@ -425,6 +437,19 @@ class AppState {
       if (pend !== undefined && confirmed) delete this.pendingNonce[w.address];
     } catch (e: any) {
       if (mode === "interactive" || !this.data[w.address]) this.errors[w.address] = e?.message ?? String(e);
+      // not loaded since launch (nothing, or only last session's figures): try again soon, backing
+      // off to a minute, rather than waiting for the next refresh or a block that touches it
+      if (!this.fresh.has(w.address) && !this.retryTimers.has(w.address)) {
+        const wait = (this.retryIn[w.address] = Math.min(60_000, (this.retryIn[w.address] ?? 2_500) * 2));
+        this.retryTimers.set(
+          w.address,
+          setTimeout(() => {
+            this.retryTimers.delete(w.address);
+            const still = this.wallets.find((x) => x.id === w.id);
+            if (still && !this.fresh.has(w.address)) this.refreshWallet(still, "background");
+          }, wait),
+        );
+      }
     } finally {
       this.loading[w.address] = false;
     }
@@ -632,3 +657,27 @@ class AppState {
 }
 
 export const app = new AppState();
+
+// ---------- last loaded wallet figures (shown while a load fails) ----------
+
+const DATA_KEY = "walletData.v1";
+let lastDataCache: Record<string, WalletData> | null = null;
+
+function lastData(): Record<string, WalletData> {
+  if (!lastDataCache) {
+    try {
+      lastDataCache = JSON.parse(localStorage.getItem(DATA_KEY) ?? "{}");
+    } catch {
+      lastDataCache = {};
+    }
+  }
+  return lastDataCache!;
+}
+
+function rememberData(d: WalletData) {
+  const all = lastData();
+  all[d.address] = d;
+  try {
+    localStorage.setItem(DATA_KEY, JSON.stringify(all));
+  } catch {}
+}

@@ -123,8 +123,10 @@
         <span class="faint small">Voting for</span>
         {#if d?.vote}
           <button class="linkish" onclick={() => (tab = "vote")}><VoteLabel network={wallet.network} vote={d.vote} /></button>
-        {:else}
+        {:else if d}
           <button class="linkish muted" onclick={() => (tab = "vote")}>Nobody: vote now</button>
+        {:else}
+          <span class="muted">…</span>
         {/if}
       </div>
       <div class="actions">
