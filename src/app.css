@@ -109,6 +109,11 @@ a:hover {
 .red {
   color: var(--red);
 }
+/* votes in transaction lists, as in the explorer: +name green, -name red (the name too) */
+.vote.green .accent,
+.vote.red .accent {
+  color: inherit;
+}
 .warn {
   color: var(--warn);
 }

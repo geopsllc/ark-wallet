@@ -227,7 +227,7 @@
                   </div>
                   <div class="faint small ellipsis">
                     {#if r.votes}
-                      {#each r.votes.filter((v) => v.length > 1) as v, i}{i > 0 ? " " : ""}{v[0] === "+" ? "+" : "-"}<DelegateName network={wallet.network} publicKey={v.slice(1)} link />{/each}
+                      {#each r.votes.filter((v) => v.length > 1) as v, i}{i > 0 ? " " : ""}<span class="vote" class:green={v[0] === "+"} class:red={v[0] !== "+"}>{v[0] === "+" ? "+" : "-"}<DelegateName network={wallet.network} publicKey={v.slice(1)} link /></span>{/each}
                     {:else if r.counterparty}
                       <span class="cp"><span class="pre">{r.dir === "in" ? "from" : "to"}</span><PartyName network={wallet.network} address={r.counterparty} fill /></span>
                     {:else if payments.length}
