@@ -138,5 +138,5 @@ export async function postWithRetry<R extends { status: number }>(post: () => Pr
 /** A rejection that only says the node has this transaction already (in its pool or in a block). */
 export function isAlreadyKnown(err: unknown): boolean {
   const text = typeof err === "string" ? err : JSON.stringify(err ?? "");
-  return /duplicate|already (in|exists in) (the )?pool|already (been )?forged|ERR_DUPLICATE|ERR_FORGED|already known/i.test(text);
+  return /duplicate|already (in|exists in) (the )?pool|already (been )?forged|ERR_DUPLICATE|ERR_FORGED|already known|already_in_pool|already_confirmed/i.test(text);
 }
