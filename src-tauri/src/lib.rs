@@ -177,6 +177,8 @@ fn ms_passphrase_forget(address: String) -> Result<(), String> {
 
 /// Testnet passphrases the user chose to save, in the login Keychain (macOS only): one generic
 /// password per Mainsail testnet address. Mainnet passphrases are never saved.
+mod winstate;
+
 mod vault {
     use zeroize::Zeroize;
 
@@ -469,12 +471,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|_app| {
+            winstate::restore(_app);
             #[cfg(target_os = "macos")]
             install_swipe_back(_app.handle());
             Ok(())
         })
+        .on_window_event(winstate::track)
         .invoke_handler(tauri::generate_handler![
             derive_wallet,
             validate_address,
@@ -502,6 +505,11 @@ pub fn run() {
             load_state,
             save_state
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ARK Wallet");
+        .build(tauri::generate_context!())
+        .expect("error while building ARK Wallet")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                winstate::save(app);
+            }
+        });
 }
