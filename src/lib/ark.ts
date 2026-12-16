@@ -1,3 +1,4 @@
+import { hasNames, knownName, rememberNames } from "./names";
 import { backend } from "./backend";
 import { noteRateLimit, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
 import type { ApiTransaction, Delegate, WalletData } from "./types";
@@ -108,6 +109,7 @@ function delegateDirectory(base: string): Promise<Map<string, Delegate>> {
         map.set(d.address, d);
         delegateCache.set(base + d.publicKey, d);
       }
+    rememberNames(base, [...map.values()].map((d) => [d.address, d.username] as [string, string]));
     return map;
   })();
   directories.set(base, { at: Date.now(), value });
@@ -242,6 +244,11 @@ export const ark = {
   addressName(base: string, address: string): Promise<string | null> {
     const key = base + address;
     let p = nameCache.get(key);
+    if (!p && hasNames(base)) {
+      // answer from the saved names at once; the list is read again in the background
+      delegateDirectory(base).catch(() => {});
+      return Promise.resolve(knownName(base, address));
+    }
     if (!p) {
       p = delegateDirectory(base).then(
         (dir) => dir.get(address)?.username ?? null,

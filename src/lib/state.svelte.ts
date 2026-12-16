@@ -211,6 +211,8 @@ class AppState {
     };
     tick();
     this.watchTimer = setInterval(tick, BLOCK_POLL_MS);
+    // read the delegate / validator names now, so transaction tables draw names on their first visit
+    for (const n of new Set(this.wallets.map((w) => w.network))) chain(n).addressName(this.apiUrl(n), "").catch(() => {});
   }
 
   /** The network was reset under a running app: forget what was learned on the old chain and reload. */

@@ -4,6 +4,7 @@
   import { chain, sameAddress } from "../lib/chain";
   import { walletColor } from "../lib/colors";
   import { shortAddress } from "../lib/format";
+  import { knownName } from "../lib/names";
   import { openExternal } from "../lib/backend";
   import Address from "./Address.svelte";
   import type { NetworkId } from "../lib/types";
@@ -14,14 +15,15 @@
 
   const own = $derived(app.wallets.find((w) => w.network === network && sameAddress(w.address, address)));
   const contact = $derived(own ? undefined : app.contact(network, address));
-  let delegate = $state<string | null>(null);
+  // the saved name draws on the first paint; the network answer replaces it when it comes
+  let fetched = $state<{ address: string; name: string | null } | null>(null);
+  const delegate = $derived(fetched && fetched.address === address ? fetched.name : knownName(app.apiUrl(network), address));
 
   $effect(() => {
     const addr = address;
-    delegate = null;
     if (own) return;
     chain(network).addressName(app.apiUrl(network), addr).then((n) => {
-      if (addr === address) delegate = n;
+      if (addr === address) fetched = { address: addr, name: n };
     });
   });
 </script>

@@ -1,6 +1,7 @@
 // Mainsail (ARK's EVM chain) API adapter. Speaks the Mainsail REST API and JSON-RPC, and maps
 // what comes back onto the same shapes the Core v3 client (ark.ts) returns, so the screens work
 // on both. Amounts are converted from wei (18 decimals) to the app's 8-decimal arktoshi.
+import { hasNames, knownName, rememberNames } from "./names";
 import { backend } from "./backend";
 import { ApiError, get, trimBase, type Paged } from "./ark";
 import { noteRateLimit, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
@@ -245,7 +246,9 @@ function validatorDirectory(base: string): Promise<Delegate[]> {
     const pageCount: number = first.meta?.pageCount ?? 1;
     const bodies = [first];
     for (let n = 2; n <= Math.min(pageCount, 20); n++) bodies.push(await page(n));
-    return bodies.flatMap((b) => (b.data as any[]).map(mapValidator)).sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9));
+    const list = bodies.flatMap((b) => (b.data as any[]).map(mapValidator)).sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9));
+    rememberNames(base, list.map((d) => [d.address, d.username] as [string, string]));
+    return list;
   })();
   directories.set(base, { at: Date.now(), value });
   value.catch(() => {
@@ -359,6 +362,11 @@ export const ms = {
   },
 
   async addressName(base: string, address: string): Promise<string | null> {
+    if (hasNames(base) && !directories.has(base)) {
+      // answer from the saved names at once; the list is read again in the background
+      validatorDirectory(base).catch(() => {});
+      return knownName(base, address);
+    }
     const dir = await validatorDirectory(base).catch(() => [] as Delegate[]);
     return dir.find((d) => sameAddress(d.address, address))?.username || null;
   },
