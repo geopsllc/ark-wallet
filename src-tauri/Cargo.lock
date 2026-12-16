@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "ark-wallet"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "bip39",
  "block2",
