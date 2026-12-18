@@ -106,7 +106,7 @@
       <div class="row">
         <span style="font-size:16px;font-weight:600">{data.delegate.username}</span>
         {#if data.delegate.resigned}<span class="badge red">Resigned</span>
-        {:else if (data.delegate.rank ?? 999) <= 51}<span class="badge green">Active · #{data.delegate.rank}</span>
+        {:else if (data.delegate.rank ?? 999) <= app.producers(wallet.network)}<span class="badge green">Active · #{data.delegate.rank}</span>
         {:else}<span class="badge warn">Standby · #{data.delegate.rank}</span>{/if}
       </div>
       {#if data.delegate.voteBalance}
