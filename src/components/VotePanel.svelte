@@ -160,15 +160,13 @@
 </script>
 
 {#snippet suggestion()}
-  {#if best && settled}
-    <span class="small earn" title="Of the validators that share, yours pays you the most (or within 1% of it). Projection: {HOW}"><Icon name="check" size={13} /> Pays you the best</span>
-  {:else if best}
+  {#if best && !settled}
     {@const b = best}
-    <span class="small earn" title="The vote that would pay this wallet the most. Projection: {HOW}">
-      Best: <b>{b.d.username}</b> ≈ <span><b class="num">{rewardText(b.day)}<Sym network={wallet.network} /></b>/day</span>
+    <span class="small earn" title="{b.d.username} would pay this wallet the most: about {rewardText(b.day)} {net.token} a day{nowDay !== null ? `, ${rewardText(b.day - nowDay)} more than now` : ""}. Projection: {HOW}">
+      Best: <b class="who">{b.d.username}</b> <span class="amount">≈ <b class="num">{rewardText(b.day)}<Sym network={wallet.network} /></b>/day</span>
       {#if nowDay !== null}<span class="num up diff">(+{rewardText(b.day - nowDay)})</span>{/if}
-      <button class="xlink pick" onclick={() => vote(b.d)}>{votedKey ? "Switch" : "Vote"}</button>
     </span>
+    <button class="btn small" onclick={() => vote(b.d)}>{#if votedKey}<Icon name="swap" size={13} /> Switch{:else}Vote{/if}</button>
   {:else if shares && !shares.length}
     <span class="small faint" title="The explorer measures shares from payouts every 6 hours and has found none yet">No sharing measured yet</span>
   {/if}
@@ -180,18 +178,21 @@
       <div class="row">
         <div class="vicon"><Icon name="vote" size={20} /></div>
         <div style="flex:1;min-width:0">
-          <div class="row headline"><span class="muted small">Currently voting for</span><span class="spacer"></span>{@render suggestion()}</div>
+          <div class="muted small">Currently voting for</div>
           {#if current}
             <div class="row" style="gap:10px">
               <span class="dname">{current.username || shortAddress(current.address, 8)}</span>
               {#if current.isResigned}<span class="badge red">Resigned</span>
-              {:else if current.rank && current.rank <= active}<span class="badge green">Active · #{current.rank}</span>
+              {:else if current.rank && current.rank <= active}<span class="badge green"><span class="word">Active ·</span> #{current.rank}</span>
               {:else}<span class="badge warn">Standby · #{current.rank}</span>{/if}
               {#if nowDay !== null}
-                {#if share}<span class="badge {notPaying(share) ? 'red' : 'green'}" title={shareTitle(share, current, true)}>{notPaying(share) ? "Not paying" : `Shares ${share.share}%`}</span>{/if}
+                {#if share}<span class="badge {notPaying(share) ? 'red' : 'green'}" title={shareTitle(share, current, true)}>{#if notPaying(share)}Not paying{:else}<span class="word">Shares</span> {share.share}%{/if}</span>{/if}
                 <span class="small earn" title={share ? `Projected rewards for your vote: ${HOW}` : `No public sharing of 50% or more was measured for ${current.username}`}>
                   {#if share}<span>≈ <b class="num">{rewardText(nowDay)}<Sym network={wallet.network} /></b>/day</span>{:else}<span class="faint">no measured rewards</span>{/if}
                 </span>
+              {/if}
+              {#if best && settled}
+                <span class="badge accent" title="Of the validators that share, yours pays you the most (or within 1% of it). Projection: {HOW}"><Icon name="check" size={12} /> Best Rewards</span>
               {/if}
             </div>
             <div class="faint small mono">{current.address}</div>
@@ -199,6 +200,7 @@
             <div class="mono small">{votedKey}</div>
           {/if}
         </div>
+        {@render suggestion()}
         {#if current}
           <button class="btn ghost small" onclick={() => openExternal(app.explorerAddress(wallet.network, current!.address))}>
             <Icon name="external" size={13} />
@@ -215,9 +217,10 @@
       <div class="row">
         <div class="vicon off"><Icon name="vote" size={20} /></div>
         <div style="flex:1;min-width:0">
-          <div class="row headline"><span style="font-weight:600">Not voting</span><span class="spacer"></span>{@render suggestion()}</div>
+          <div style="font-weight:600">Not voting</div>
           <div class="muted small">Pick a {who} below. Voting is free of risk: your {net.token} never leaves your wallet.</div>
         </div>
+        {@render suggestion()}
       </div>
     {/if}
   </div>
@@ -314,10 +317,21 @@
       display: none;
     }
   }
-  /* the card: its first line holds the suggestion too */
-  @container (max-width: 560px) {
+  /* the card holds the suggestion beside your vote: the extras go first as it narrows (they are in the tooltips) */
+  @container (max-width: 940px) {
+    .word,
     .diff {
       display: none;
+    }
+  }
+  @container (max-width: 740px) {
+    .amount {
+      display: none;
+    }
+    .who {
+      max-width: 90px;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
   }
   @container (max-width: 532px) {
@@ -361,14 +375,6 @@
   }
   .up {
     color: var(--green);
-  }
-  .headline {
-    gap: 10px;
-  }
-  .pick {
-    margin-left: 4px;
-    color: var(--accent);
-    font-weight: 600;
   }
   .search {
     position: relative;
