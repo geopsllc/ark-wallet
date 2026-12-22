@@ -87,17 +87,17 @@ export function bestVote(list: Sharing[], producers: Delegate[], weight: number,
   return best;
 }
 
-/** What a new voter should know about a pool's payouts: `short` for the badge, `text` in full. */
-export function payoutNotes(s: Sharing): { short: string; text: string }[] {
-  const out: { short: string; text: string }[] = [];
+/** What a new voter should know about a pool's payouts: one sentence each. */
+export function payoutNotes(s: Sharing): string[] {
+  const out: string[] = [];
   // the explorers' rule: whole days, and under 12 hours is no delay
   const days = s.delayH === null || s.delayH < 12 ? 0 : Math.round(s.delayH / 24);
   if (days > 0) {
     const first = Math.ceil(days + s.intervalH / 24 - 0.17);
-    out.push({ short: `Pays ${days} day${days > 1 ? "s" : ""} late`, text: `Payouts run about ${days} day${days > 1 ? "s" : ""} behind: your first one can take up to ${first} days.` });
+    out.push(`Payouts run about ${days} day${days > 1 ? "s" : ""} behind: your first one can take up to ${first} days.`);
   }
   if (s.flags?.some((f) => f.startsWith("pays only current voters")))
-    out.push({ short: "Unpaid if you leave early", text: "Pays only wallets still voting at payout time: if you switch away before a payout, you lose what you earned since the last one." });
+    out.push("Pays only wallets still voting at payout time: if you switch away before a payout, you lose what you earned since the last one.");
   return out;
 }
 

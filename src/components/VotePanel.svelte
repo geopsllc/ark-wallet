@@ -106,7 +106,7 @@
     if (notPaying(s)) return `${s.username} has made no payout for over 48 hours`;
     const day = perDay(s, d, weight, mine, active);
     const limits = [s.minArk ? `minimum about ${Math.round(s.minArk).toLocaleString("en-US")} ${net.token}` : "", s.capArk ? `counts at most about ${Math.round(s.capArk).toLocaleString("en-US")} ${net.token}` : ""].filter(Boolean).join(", ");
-    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}${payoutNotes(s).map((n) => ` ${n.text}`).join("")}`;
+    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}${payoutNotes(s).map((n) => ` ${n}`).join("")}`;
   }
 
   function onSearch() {
@@ -142,7 +142,7 @@
       total: 0n,
     };
     const notes = s ? payoutNotes(s) : [];
-    if (notes.length) draft.summary.push(["Payouts", notes.map((n) => n.text).join(" ")]);
+    if (notes.length) draft.summary.push(["Payouts", notes.join(" ")]);
   }
 
   function unvote() {
@@ -170,7 +170,7 @@
       {#if nowDay !== null}<span class="num up diff">(+{rewardText(b.day - nowDay)})</span>{/if}
     </span>
     {#if notes.length}
-      <span class="badge warn" title={notes.map((n) => n.text).join(" ")}><Icon name="alert" size={12} /><span class="word">{notes.length > 1 ? "2 payout warnings" : notes[0].short}</span></span>
+      <span class="caution" title={notes.join(" ")}><Icon name="alert" size={14} /></span>
     {/if}
     <button class="btn small" onclick={() => vote(b.d)}>{#if votedKey}<Icon name="swap" size={13} /> Switch{:else}Vote{/if}</button>
   {:else if shares && !shares.length}
@@ -377,6 +377,10 @@
   .earn :global(svg) {
     align-self: center;
     color: var(--green);
+  }
+  .caution {
+    display: inline-flex;
+    color: var(--warn);
   }
   .up {
     color: var(--green);
