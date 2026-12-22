@@ -24,6 +24,11 @@ export interface Sharing {
   lastPayout: number;
   capArk: number | null;
   minArk: number | null;
+  /** hours the payouts run behind the blocks they pay for; null = no new voter to measure it from */
+  delayH: number | null;
+  /** hours between payouts */
+  intervalH: number;
+  flags: string[];
 }
 
 const TTL = 10 * 60_000;
@@ -80,6 +85,20 @@ export function bestVote(list: Sharing[], producers: Delegate[], weight: number,
     if (day > (best?.day ?? 0)) best = { d, s, day };
   }
   return best;
+}
+
+/** What a new voter should know about a pool's payouts: `short` for the badge, `text` in full. */
+export function payoutNotes(s: Sharing): { short: string; text: string }[] {
+  const out: { short: string; text: string }[] = [];
+  // the explorers' rule: whole days, and under 12 hours is no delay
+  const days = s.delayH === null || s.delayH < 12 ? 0 : Math.round(s.delayH / 24);
+  if (days > 0) {
+    const first = Math.ceil(days + s.intervalH / 24 - 0.17);
+    out.push({ short: `Pays ${days} day${days > 1 ? "s" : ""} late`, text: `Payouts run about ${days} day${days > 1 ? "s" : ""} behind: your first one can take up to ${first} days.` });
+  }
+  if (s.flags?.some((f) => f.startsWith("pays only current voters")))
+    out.push({ short: "Unpaid if you leave early", text: "Pays only wallets still voting at payout time: if you switch away before a payout, you lose what you earned since the last one." });
+  return out;
 }
 
 export const rewardText = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 1 || v === 0 ? v.toFixed(2) : v >= 0.001 ? v.toFixed(3) : "<0.001");

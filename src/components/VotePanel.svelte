@@ -8,7 +8,7 @@
   import { chain, sameAddress } from "../lib/chain";
   import { openExternal } from "../lib/backend";
   import { arkToNumber, formatArk, shortAddress } from "../lib/format";
-  import { bestVote, notPaying, perDay, rewardText, sharingList, sharingOf, type Sharing } from "../lib/rewards";
+  import { bestVote, notPaying, payoutNotes, perDay, rewardText, sharingList, sharingOf, type Sharing } from "../lib/rewards";
   import { NETWORKS, type Delegate, type TxDraft, type WalletEntry } from "../lib/types";
 
   let { wallet }: { wallet: WalletEntry } = $props();
@@ -106,7 +106,7 @@
     if (notPaying(s)) return `${s.username} has made no payout for over 48 hours`;
     const day = perDay(s, d, weight, mine, active);
     const limits = [s.minArk ? `minimum about ${Math.round(s.minArk).toLocaleString("en-US")} ${net.token}` : "", s.capArk ? `counts at most about ${Math.round(s.capArk).toLocaleString("en-US")} ${net.token}` : ""].filter(Boolean).join(", ");
-    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}`;
+    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}${payoutNotes(s).map((n) => ` ${n.text}`).join("")}`;
   }
 
   function onSearch() {
@@ -141,6 +141,8 @@
       fields: { votes },
       total: 0n,
     };
+    const notes = s ? payoutNotes(s) : [];
+    if (notes.length) draft.summary.push(["Payouts", notes.map((n) => n.text).join(" ")]);
   }
 
   function unvote() {
@@ -162,10 +164,14 @@
 {#snippet suggestion()}
   {#if best && !settled}
     {@const b = best}
+    {@const notes = payoutNotes(b.s)}
     <span class="small earn" title="{b.d.username} would pay this wallet the most: about {rewardText(b.day)} {net.token} a day{nowDay !== null ? `, ${rewardText(b.day - nowDay)} more than now` : ""}. Projection: {HOW}">
       Best: <b class="who">{b.d.username}</b> <span class="amount">≈ <b class="num">{rewardText(b.day)}<Sym network={wallet.network} /></b>/day</span>
       {#if nowDay !== null}<span class="num up diff">(+{rewardText(b.day - nowDay)})</span>{/if}
     </span>
+    {#if notes.length}
+      <span class="badge warn" title={notes.map((n) => n.text).join(" ")}><Icon name="alert" size={12} /><span class="word">{notes.length > 1 ? "2 payout warnings" : notes[0].short}</span></span>
+    {/if}
     <button class="btn small" onclick={() => vote(b.d)}>{#if votedKey}<Icon name="swap" size={13} /> Switch{:else}Vote{/if}</button>
   {:else if shares && !shares.length}
     <span class="small faint" title="The explorer measures shares from payouts every 6 hours and has found none yet">No sharing measured yet</span>
@@ -195,17 +201,16 @@
                 <span class="badge accent" title="Of the validators that share, yours pays you the most (or within 1% of it). Projection: {HOW}"><Icon name="check" size={12} /> Best Rewards</span>
               {/if}
             </div>
-            <div class="faint small mono">{current.address}</div>
+            <div class="faint small">
+              <button class="xlink mono" title="Open in explorer" onclick={() => openExternal(app.explorerAddress(wallet.network, current!.address))}>
+                <span>{current.address}</span> <Icon name="external" size={11} />
+              </button>
+            </div>
           {:else}
             <div class="mono small">{votedKey}</div>
           {/if}
         </div>
         {@render suggestion()}
-        {#if current}
-          <button class="btn ghost small" onclick={() => openExternal(app.explorerAddress(wallet.network, current!.address))}>
-            <Icon name="external" size={13} />
-          </button>
-        {/if}
         <button class="btn danger" onclick={unvote}>Unvote</button>
       </div>
       {#if current && (current.isResigned || !current.rank || current.rank > active)}
