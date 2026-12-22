@@ -156,8 +156,6 @@
   const best = $derived(shares && !selfVote ? bestVote(shares, producers, weight, active, (d) => isMine(d.publicKey)) : null);
   /** under 1% more isn't worth a switch: vote totals move that much by themselves */
   const settled = $derived(!!best && !!votedKey && (isMine(best.d.publicKey) || (nowDay !== null && best.day < nowDay * 1.01)));
-  /** the Rewards column: once shares were measured, for a wallet with a balance */
-  const showPay = $derived(!!shares?.length && weight > 0);
   const HOW = "its measured share x what it forges a day x your part of its votes (yours included). Shares are measured from real payouts every 6 hours; other voters' changes and fees are not followed.";
   function shareTitle(s: Sharing, d: Delegate, mine: boolean) {
     if (notPaying(s)) return `${s.username} has made no payout for over 48 hours`;
@@ -311,7 +309,7 @@
   <div class="panel tablewrap tablebox">
     <table class="list">
       <thead>
-        <tr><th class="c-rank">Rank</th><th>{Who}</th>{#if showPay}<th class="right c-pay" title="Projected rewards for this wallet's whole balance: {HOW}">Pays / day</th>{/if}<th class="right c-votes">Votes</th><th class="right c-appr">Approval</th><th class="right c-act"></th></tr>
+        <tr><th class="c-rank">Rank</th><th>{Who}</th><th class="right c-votes">Votes</th><th class="right c-appr">Approval</th><th class="right c-act"></th></tr>
       </thead>
       <tbody>
         {#each list as d (d.publicKey)}
@@ -326,6 +324,9 @@
                 {#if d.isResigned}<span class="badge red">Resigned</span>{/if}
                 {#if mine}<span class="badge accent">Your vote</span>{/if}
                 {#if rowShare}<span class="badge {notPaying(rowShare) ? 'red' : 'green'}" title={shareTitle(rowShare, d, mine)}>{#if notPaying(rowShare)}Not paying{:else}<span class="wide">Shares</span> {rowShare.share}%{/if}</span>
+                  {#if weight > 0 && !notPaying(rowShare) && !(mine && selfVote)}
+                    <span class="badge num {best?.d.publicKey === d.publicKey ? 'green' : 'accent'}" title={shareTitle(rowShare, d, mine)}>≈ {rewardText(perDay(rowShare, d, weight, mine, active))}<Sym network={wallet.network} />/day</span>
+                  {/if}
                   {@const rowNotes = payoutNotes(rowShare)}
                   {#if rowNotes.length}<span class="caution" title={rowNotes.join(" ")}><Icon name="alert" size={14} /></span>{/if}
                 {/if}
@@ -342,13 +343,6 @@
                 </button>
               </div>
             </td>
-            {#if showPay}
-              <td class="right num c-pay" title={rowShare ? shareTitle(rowShare, d, mine) : "No public sharing of 50% or more was measured"}>
-                {#if rowShare && !(mine && selfVote)}
-                  <span class:top={best?.d.publicKey === d.publicKey}>{rewardText(perDay(rowShare, d, weight, mine, active))}<Sym network={wallet.network} /></span>
-                {:else}<span class="faint">–</span>{/if}
-              </td>
-            {/if}
             <td class="right num c-votes">{formatArk(d.votes, 0, 0)}<Sym network={wallet.network} /></td>
             <td class="right num muted c-appr">{pct(d)}</td>
             <td class="right c-act">
@@ -362,7 +356,7 @@
             </td>
           </tr>
         {:else}
-          {#if !loading && !error}<tr><td colspan={showPay ? 6 : 5} class="muted" style="text-align:center;padding:30px">No {who}s found</td></tr>{/if}
+          {#if !loading && !error}<tr><td colspan="5" class="muted" style="text-align:center;padding:30px">No {who}s found</td></tr>{/if}
         {/each}
       </tbody>
     </table>
@@ -377,13 +371,6 @@
   .c-rank {
     width: 70px;
   }
-  .c-pay {
-    width: 124px;
-  }
-  .top {
-    color: var(--green);
-    font-weight: 600;
-  }
   .c-votes {
     width: 150px;
   }
@@ -393,9 +380,9 @@
   .c-act {
     width: 112px;
   }
-  /* Delegate (name + address) keeps >= ~200px: Rank 70 + Rewards 124 + Votes 150 + Approval 112 +
-     action 112 are fixed, so Approval drops below 768px and Votes below 656px */
-  @container (max-width: 768px) {
+  /* Delegate (name + address) keeps >= ~200px: Rank 70 + Votes 150 + Approval 112 + action 112 are fixed,
+     so Approval drops below 720px (the pills need room) and Votes below 532px */
+  @container (max-width: 720px) {
     .c-appr {
       display: none;
     }
@@ -422,7 +409,7 @@
       text-overflow: ellipsis;
     }
   }
-  @container (max-width: 656px) {
+  @container (max-width: 532px) {
     .c-votes {
       display: none;
     }
