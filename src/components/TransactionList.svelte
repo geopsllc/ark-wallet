@@ -62,6 +62,7 @@
     try {
       // transient API failures are retried automatically inside ark.* (see lib/retry.ts)
       const r = await chain(wallet.network).transactions(base, wallet.address, page, filter, app.txPageSize, key === totalKey ? total : 0);
+      savePage(...args, { ...r, at: Date.now(), stamp: at }); // kept even when you moved on meanwhile
       if (my !== seq) return;
       // the wallet changed but no newer transaction is here yet: the API lists it a moment later.
       // (A validator's balance also grows by the blocks it makes, without a transaction.)
@@ -70,7 +71,6 @@
       shownAt = at;
       error = "";
       tries = 0;
-      savePage(...args, { ...r, at: Date.now(), stamp: at });
       if (lagging) retryTimer = setTimeout(load, 8000);
     } catch (e: any) {
       if (my !== seq) return;
