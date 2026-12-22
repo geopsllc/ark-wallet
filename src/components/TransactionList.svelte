@@ -5,9 +5,10 @@
   import Icon from "./Icon.svelte";
   import DelegateName from "./DelegateName.svelte";
   import { app, TX_PAGE_SIZES } from "../lib/state.svelte";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { chain, sameAddress } from "../lib/chain";
-  import { RateLimitError } from "../lib/retry";
+  import { autoRetryIn } from "../lib/retry";
+  import { savedPage, savePage, type TxPage } from "../lib/txcache";
   import { openExternal } from "../lib/backend";
   import { formatArk, formatDate, shortAddress, timeAgo } from "../lib/format";
   import { NETWORKS, type ApiTransaction, type WalletEntry } from "../lib/types";
@@ -26,39 +27,63 @@
 
   // Total for the current wallet + filter; lets deep pages be read from the cheaper end (see ark.transactions)
   let totalKey = "";
+  /** which page the rows on screen are */
+  let shownKey = "";
   let seq = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryIn = $state(0);
+  let tries = 0;
+
+  /** Changes with every transaction of this wallet: a page read at the same stamp is still right. */
+  const stamp = $derived(app.data[wallet.address] ? `${app.data[wallet.address].nonce}|${app.data[wallet.address].balance}` : "");
+  /** a page is read again after this long even if nothing seems to have changed */
+  const KEEP_MS = 5 * 60_000;
+  const pageKey = () => `${wallet.address}|${filter}|${page}|${app.txPageSize}`;
+
+  function show(r: Pick<TxPage, "data" | "totalCount" | "pageCount">) {
+    txs = r.data;
+    pageCount = Math.max(1, r.pageCount);
+    total = r.totalCount;
+    totalKey = `${wallet.address}|${filter}`;
+    shownKey = pageKey();
+  }
 
   async function load() {
     const my = ++seq; // only the latest request may update the table (fast page clicks overlap)
     clearTimeout(retryTimer);
     retryIn = 0;
     loading = true;
-    error = "";
     const key = `${wallet.address}|${filter}`;
+    const want = pageKey();
+    if (want !== shownKey) error = ""; // a retry keeps the message until it succeeds
+    const base = app.apiUrl(wallet.network);
+    const at = stamp;
+    const args = [base, wallet.address, filter, page, app.txPageSize] as const;
     try {
       // transient API failures are retried automatically inside ark.* (see lib/retry.ts)
-      const r = await chain(wallet.network).transactions(
-        app.apiUrl(wallet.network), wallet.address, page, filter, app.txPageSize, key === totalKey ? total : 0,
-      );
+      const r = await chain(wallet.network).transactions(base, wallet.address, page, filter, app.txPageSize, key === totalKey ? total : 0);
       if (my !== seq) return;
-      txs = r.data;
-      pageCount = Math.max(1, r.pageCount);
-      total = r.totalCount;
-      totalKey = key;
+      // the wallet changed but no newer transaction is here yet: the API lists it a moment later.
+      // (A validator's balance also grows by the blocks it makes, without a transaction.)
+      const lagging = shownAt !== "" && at !== shownAt && want === shownKey && page === 1 && r.totalCount === total && !app.data[wallet.address]?.delegate;
+      show(r);
+      shownAt = at;
+      error = "";
+      tries = 0;
+      savePage(...args, { ...r, at: Date.now(), stamp: at });
+      if (lagging) retryTimer = setTimeout(load, 8000);
     } catch (e: any) {
       if (my !== seq) return;
       error = String(e?.message ?? e);
-      txs = [];
+      if (want !== shownKey) txs = []; // rows of this very page stay
       // keep the pager as it was, so another page can still be picked
       if (key !== totalKey) {
         total = 0;
         pageCount = 1;
       }
-      if (e instanceof RateLimitError) {
-        // try again by itself as soon as the API allows it
-        retryIn = Math.ceil(e.seconds);
+      // rate limits, 502s and network errors: try again by itself
+      retryIn = autoRetryIn(e, tries++);
+      if (retryIn) {
         const countdown = () => {
           if (my !== seq) return;
           if (--retryIn <= 0) load();
@@ -70,21 +95,51 @@
       if (my === seq) loading = false;
     }
   }
+  /** the stamp the rows on screen were read at; "" = rows from an earlier session */
+  let shownAt = "";
+
+  /** Draw the page from memory or disk at once, and read it only when it may have changed. */
+  function open(force: boolean) {
+    const hit = savedPage(app.apiUrl(wallet.network), wallet.address, filter, page, app.txPageSize);
+    if (hit && pageKey() !== shownKey) {
+      show(hit);
+      shownAt = hit.at ? hit.stamp : "";
+      error = "";
+    }
+    const current =
+      !!hit && hit.stamp === stamp && Date.now() - hit.at < KEEP_MS && app.isFresh(wallet.address) && hit.data.every((t) => (t.confirmations ?? 1) > 0);
+    if (current && !force) {
+      seq++; // a request still running is for another page
+      clearTimeout(retryTimer);
+      retryIn = 0;
+      loading = false;
+    } else load();
+  }
 
   $effect(() => () => {
     seq++;
     clearTimeout(retryTimer);
   });
 
-  // reload when page / filter / wallet changes, and whenever the wallet's data refreshes
+  // page / filter / wallet changes, a transaction of this wallet (its nonce or balance moves), Refresh
+  let clicks = -1;
   $effect(() => {
     void page;
     void filter;
     void app.txPageSize;
     void wallet.address;
-    void app.data[wallet.address]?.nonce;
-    void app.data[wallet.address]?.balance;
-    load();
+    void stamp;
+    const n = app.refreshes[wallet.address] ?? 0;
+    const force = clicks !== -1 && n !== clicks;
+    clicks = n;
+    untrack(() => open(force));
+  });
+  // rows still waiting for their first confirmation are read again with every refresh of the wallet
+  $effect(() => {
+    void app.data[wallet.address];
+    untrack(() => {
+      if (!loading && txs.some((t) => (t.confirmations ?? 1) < 1)) load();
+    });
   });
 
   // Keep the toolbar on one line. First the transaction count gives way; if that is not enough,
@@ -195,7 +250,7 @@
 
   {#if error}
     <div class="notice error row">
-      <span>Could not load transactions: {retryIn ? error.replace(/Try again in \d+s\./, `Retrying in ${retryIn}s…`) : error}</span>
+      <span>Could not load transactions: {error.replace(/ Try again in \d+s\./, "")}{retryIn ? ` · Retrying in ${retryIn}s…` : ""}</span>
       <span class="spacer"></span>
       <button class="btn small" onclick={load}><Icon name="refresh" size={13} /> Retry</button>
     </div>
@@ -270,7 +325,7 @@
             </td>
           </tr>
         {:else}
-          {#if !loading}
+          {#if !loading && !error}
             <tr><td colspan="5" class="muted" style="text-align:center;padding:40px">No transactions yet</td></tr>
           {/if}
         {/each}

@@ -28,6 +28,16 @@ const PLAN: Record<RetryMode, { server: number[]; network: number[]; gateway: nu
  */
 const GATEWAY = new Set([502, 503, 504]);
 
+/**
+ * Seconds until a page that failed to load should try again by itself, or 0 when trying again is up
+ * to the user: rate limits say when; gateway and network errors pass, so 5 s, doubling to a minute.
+ */
+export function autoRetryIn(e: any, tries: number): number {
+  if (e instanceof RateLimitError) return Math.max(1, Math.ceil(e.seconds));
+  if (e?.status === undefined || GATEWAY.has(e.status)) return Math.min(60, 5 * 2 ** tries);
+  return 0;
+}
+
 /** Longest rate-limit wait that is absorbed silently instead of reported. */
 const MAX_SILENT_WAIT_MS = 3000;
 

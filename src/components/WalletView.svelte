@@ -97,7 +97,7 @@
       {#if d?.secondPublicKey}<span class="badge green"><Icon name="key" size={11} /> 2nd passphrase</span>{/if}
       {#if d?.coldWallet}<span class="badge" title="No outgoing transactions yet; public key unknown to the network">Cold wallet</span>{/if}
       <span class="spacer"></span>
-      <button class="btn ghost icon" title="Refresh" onclick={() => app.refreshWallet(wallet)}>
+      <button class="btn ghost icon" title="Refresh" onclick={() => app.refreshNow(wallet)}>
         {#if app.loading[wallet.address]}<span class="spinner"></span>{:else}<Icon name="refresh" size={15} />{/if}
       </button>
       <button class="btn ghost icon" title="Move up" onclick={() => app.moveWallet(wallet.id, -1)}><Icon name="up" size={15} /></button>

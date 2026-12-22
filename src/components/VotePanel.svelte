@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  import type { Delegate as Producer } from "../lib/types";
+  /** the first page as last read, per API: drawn at once when the tab opens again */
+  const lastList = new Map<string, { data: Producer[]; pageCount: number; at: number }>();
+</script>
+
 <script lang="ts">
   import Address from "./Address.svelte";
   import Pager from "./Pager.svelte";
@@ -8,6 +14,8 @@
   import { chain, sameAddress } from "../lib/chain";
   import { openExternal } from "../lib/backend";
   import { arkToNumber, formatArk, shortAddress } from "../lib/format";
+  import { autoRetryIn } from "../lib/retry";
+  import { untrack } from "svelte";
   import { bestVote, notPaying, payoutNotes, perDay, rewardText, sharingList, sharingOf, type Sharing } from "../lib/rewards";
   import { NETWORKS, type Delegate, type TxDraft, type WalletEntry } from "../lib/types";
 
@@ -40,46 +48,93 @@
   });
 
   let loadedAt = 0;
+  let seq = 0;
+  let tries = 0;
+  let retryIn = $state(0);
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** `quiet`: a background re-read of the vote totals, with no spinner and no error banner */
   async function load(quiet = false) {
-    if (!quiet) {
-      loading = true;
-      error = "";
-    }
+    const my = ++seq; // only the latest request may update the table
+    clearTimeout(retryTimer);
+    retryIn = 0;
+    if (!quiet) loading = true;
     loadedAt = Date.now();
+    const base = app.apiUrl(wallet.network);
+    const first = page === 1 && !search.trim();
     try {
-      const r = await chain(wallet.network).delegates(app.apiUrl(wallet.network), page, search, active);
+      const r = await chain(wallet.network).delegates(base, page, search, active);
+      if (my !== seq) return;
       list = r.data;
       pageCount = r.pageCount;
-      if (page === 1 && !search.trim()) producers = r.data;
+      if (first) {
+        producers = r.data;
+        lastList.set(base, { data: r.data, pageCount: r.pageCount, at: Date.now() });
+      }
       error = ""; // a successful re-read clears an earlier failure
+      tries = 0;
       // the card for the validator you vote for shows its totals too
       const key = votedKey;
-      if (quiet && key) chain(wallet.network).delegate(app.apiUrl(wallet.network), key).then((d) => { if (key === votedKey) current = d; }).catch(() => {});
+      const mine = key ? r.data.find((d) => isMine(d.publicKey)) : undefined;
+      if (mine) current = mine;
+      else if (key && (quiet || !current)) chain(wallet.network).delegate(base, key).then((d) => { if (key === votedKey) current = d; }).catch(() => {});
     } catch (e: any) {
-      if (!quiet) error = String(e?.message ?? e);
+      if (my !== seq || (quiet && !error)) return; // a failed background re-read says nothing
+      error = String(e?.message ?? e);
+      // rate limits, 502s and network errors: try again by itself
+      retryIn = autoRetryIn(e, tries++);
+      if (retryIn) {
+        const countdown = () => {
+          if (my !== seq) return;
+          if (--retryIn <= 0) load();
+          else retryTimer = setTimeout(countdown, 1000);
+        };
+        retryTimer = setTimeout(countdown, 1000);
+      }
     } finally {
-      if (!quiet) loading = false;
+      if (my === seq) loading = false;
     }
   }
+  $effect(() => () => {
+    seq++;
+    clearTimeout(retryTimer);
+  });
 
   // the vote totals follow the chain: re-read them as blocks arrive (at most every 30 s) ...
   $effect(() => {
     void app.height[wallet.network];
-    if (loadedAt && Date.now() - loadedAt >= 30_000) load(true);
+    untrack(() => {
+      if (loadedAt && !loading && !retryIn && Date.now() - loadedAt >= 30_000) load(true);
+    });
+  });
+  // ... when Refresh is clicked ...
+  let clicks = -1;
+  $effect(() => {
+    const n = app.refreshes[wallet.address] ?? 0;
+    if (clicks !== -1 && n !== clicks) untrack(() => load());
+    clicks = n;
   });
   // ... and at once when this wallet's own vote changes (a vote just went through)
   let seenVote: string | null | undefined = undefined;
   $effect(() => {
     const k = votedKey;
-    if (seenVote !== undefined && k !== seenVote) load(true);
+    if (seenVote !== undefined && k !== seenVote) untrack(() => load(true));
     seenVote = k;
   });
 
   $effect(() => {
     void page;
     void wallet.network;
-    load();
+    void active; // one page holds every seat: Mainsail's number arrives after the start
+    untrack(() => {
+      const saved = page === 1 && !search.trim() ? lastList.get(app.apiUrl(wallet.network)) : undefined;
+      if (saved && !loadedAt) {
+        list = producers = saved.data;
+        pageCount = saved.pageCount;
+        loadedAt = saved.at;
+        if (Date.now() - saved.at < 30_000) return; // just read: the next block re-reads it
+      }
+      load();
+    });
   });
 
   // ---------- rewards: what your vote pays, and the vote that would pay the most (lib/rewards.ts) ----------
@@ -101,6 +156,8 @@
   const best = $derived(shares && !selfVote ? bestVote(shares, producers, weight, active, (d) => isMine(d.publicKey)) : null);
   /** under 1% more isn't worth a switch: vote totals move that much by themselves */
   const settled = $derived(!!best && !!votedKey && (isMine(best.d.publicKey) || (nowDay !== null && best.day < nowDay * 1.01)));
+  /** the Rewards column: once shares were measured, for a wallet with a balance */
+  const showPay = $derived(!!shares?.length && weight > 0);
   const HOW = "its measured share x what it forges a day x your part of its votes (yours included). Shares are measured from real payouts every 6 hours; other voters' changes and fees are not followed.";
   function shareTitle(s: Sharing, d: Delegate, mine: boolean) {
     if (notPaying(s)) return `${s.username} has made no payout for over 48 hours`;
@@ -243,12 +300,18 @@
     <Pager bind:page {pageCount} />
   </div>
 
-  {#if error}<div class="notice error">{error}</div>{/if}
+  {#if error}
+    <div class="notice error row">
+      <span>Could not load {who}s: {error.replace(/ Try again in \d+s\./, "")}{retryIn ? ` · Retrying in ${retryIn}s…` : ""}</span>
+      <span class="spacer"></span>
+      <button class="btn small" onclick={() => load()}><Icon name="refresh" size={13} /> Retry</button>
+    </div>
+  {/if}
 
   <div class="panel tablewrap tablebox">
     <table class="list">
       <thead>
-        <tr><th class="c-rank">Rank</th><th>{Who}</th><th class="right c-votes">Votes</th><th class="right c-appr">Approval</th><th class="right c-act"></th></tr>
+        <tr><th class="c-rank">Rank</th><th>{Who}</th>{#if showPay}<th class="right c-pay" title="Projected rewards for this wallet's whole balance: {HOW}">Pays / day</th>{/if}<th class="right c-votes">Votes</th><th class="right c-appr">Approval</th><th class="right c-act"></th></tr>
       </thead>
       <tbody>
         {#each list as d (d.publicKey)}
@@ -279,6 +342,13 @@
                 </button>
               </div>
             </td>
+            {#if showPay}
+              <td class="right num c-pay" title={rowShare ? shareTitle(rowShare, d, mine) : "No public sharing of 50% or more was measured"}>
+                {#if rowShare && !(mine && selfVote)}
+                  <span class:top={best?.d.publicKey === d.publicKey}>{rewardText(perDay(rowShare, d, weight, mine, active))}<Sym network={wallet.network} /></span>
+                {:else}<span class="faint">–</span>{/if}
+              </td>
+            {/if}
             <td class="right num c-votes">{formatArk(d.votes, 0, 0)}<Sym network={wallet.network} /></td>
             <td class="right num muted c-appr">{pct(d)}</td>
             <td class="right c-act">
@@ -292,7 +362,7 @@
             </td>
           </tr>
         {:else}
-          {#if !loading}<tr><td colspan="5" class="muted" style="text-align:center;padding:30px">No {who}s found</td></tr>{/if}
+          {#if !loading && !error}<tr><td colspan={showPay ? 6 : 5} class="muted" style="text-align:center;padding:30px">No {who}s found</td></tr>{/if}
         {/each}
       </tbody>
     </table>
@@ -307,6 +377,13 @@
   .c-rank {
     width: 70px;
   }
+  .c-pay {
+    width: 124px;
+  }
+  .top {
+    color: var(--green);
+    font-weight: 600;
+  }
   .c-votes {
     width: 150px;
   }
@@ -316,9 +393,9 @@
   .c-act {
     width: 112px;
   }
-  /* Delegate (name + address) keeps >= ~200px: Rank 70 + Votes 150 + Approval 112 + action 112 are fixed,
-     so Approval drops below 644px and Votes below 532px */
-  @container (max-width: 644px) {
+  /* Delegate (name + address) keeps >= ~200px: Rank 70 + Rewards 124 + Votes 150 + Approval 112 +
+     action 112 are fixed, so Approval drops below 768px and Votes below 656px */
+  @container (max-width: 768px) {
     .c-appr {
       display: none;
     }
@@ -345,7 +422,7 @@
       text-overflow: ellipsis;
     }
   }
-  @container (max-width: 532px) {
+  @container (max-width: 656px) {
     .c-votes {
       display: none;
     }

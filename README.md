@@ -161,8 +161,10 @@ load-tested to tune how the wallet talks to it (November 2026):
 | Normal latency | 0.1–0.9 s typical, up to ~3.3 s for heavy queries | 5 s connect timeout, 10 s total per request |
 | Server overload | `500` after ~3.2 s (the server's own query timeout) | User actions retry twice (after 0.3 s and 1 s); network errors retry after 0.5 s and 1.5 s |
 | Deep transaction pages | newest-first queries more than ~20k rows deep usually fail with `500`; oldest-first succeeds at any depth in 1–2.5 s | Pages deeper than 20k rows are read oldest-first and reversed; newest-first is the fallback |
-| Counterparty names | one `/wallets/{address}` lookup per row would cost up to 100 requests per page | The validator directory (~14 requests) is loaded once and refreshed every 30 min |
-| New blocks | `/blockchain` ~0.13 s; `/blocks?height.from&height.to` ~0.17 s; "latest blocks" queries ~3 s with frequent `500`s | The watcher polls the tip every 8 s and fetches only the new height range |
+| Counterparty names | one `/wallets/{address}` lookup per row would cost up to 100 requests per page | The validator directory (~14 requests) is kept on disk and read again after 12 hours |
+| New blocks | `/blocks/last` ~0.2–0.5 s; "latest blocks" queries ~3 s with frequent `500`s | The watcher polls the newest block every 8 s, and reads others by height only when it missed some |
+| Gateway errors | instant `502`s, 7–25% of requests at times (December 2026) | Retried after 0.2–2 s; if that fails, the page says so, keeps what it had and tries again by itself after 5 s, 10 s, … |
+| Transaction pages | up to ~120 KB (payouts to many voters), ~20 KB compressed | Requested compressed; the latest page is kept on disk and drawn at once, and read again only when the wallet's nonce or balance changed, on Refresh, or after 5 minutes |
 
 Background work (the block watcher and periodic refresh) makes a single attempt and never
 retries: the next poll catches up, and it doesn't compete with what you are looking at. A failed

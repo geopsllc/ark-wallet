@@ -4,6 +4,7 @@ import { ms, noteBlockTransactions } from "./mainsail";
 import { fetchHistory, fetchPrice, type PriceInfo } from "./price";
 import { describeTx, involves, type TxRow } from "./txinfo";
 import { pickColor } from "./colors";
+import { forgetPages } from "./txcache";
 import type { RetryMode } from "./retry";
 import {
   DEFAULT_SETTINGS,
@@ -106,6 +107,16 @@ class AppState {
   loading = $state<Record<string, boolean>>({});
   /** wallets loaded since launch; the others are retried until they load */
   private fresh = new Set<string>();
+  /** whether the wallet's figures were read since launch (not just last session's) */
+  isFresh(address: string): boolean {
+    return this.fresh.has(address);
+  }
+  /** counts the Refresh clicks per address: the open tab reads its own list again too */
+  refreshes = $state<Record<string, number>>({});
+  refreshNow(w: WalletEntry) {
+    this.refreshes[w.address] = (this.refreshes[w.address] ?? 0) + 1;
+    this.refreshWallet(w);
+  }
   private retryIn: Record<string, number> = {};
   private retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** highest nonce we broadcast per address but the API may not reflect yet */
@@ -250,7 +261,10 @@ class AppState {
           .catch(() => (this.seatsAt[net] = 0));
       }
       const newest = await chain(net).tipHeight(base);
-      if (newest < (this.lastHeight[net] ?? 0)) {
+      const last = this.lastHeight[net] ?? 0;
+      // a node a few blocks behind the one that answered last time: nothing new
+      if (newest < last && last - newest <= MAX_BLOCK_GAP) return;
+      if (newest < last) {
         // the chain went backwards: a reset (or a different node behind the URL)
         this.chainReset(net);
         this.lastHeight[net] = newest;
@@ -387,6 +401,8 @@ class AppState {
   }
 
   removeWallet(id: string) {
+    const gone = this.wallet(id);
+    if (gone && !this.wallets.some((w) => w.id !== id && w.address === gone.address)) forgetPages(gone.address);
     this.wallets = this.wallets.filter((w) => w.id !== id);
     if (this.view.name === "wallet" && this.view.id === id) this.view = { name: "dashboard" };
     this.persist();

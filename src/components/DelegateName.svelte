@@ -8,7 +8,7 @@
   import { walletColor } from "../lib/colors";
   import { openExternal } from "../lib/backend";
   import { shortAddress } from "../lib/format";
-  import type { NetworkId } from "../lib/types";
+  import { NETWORKS, type NetworkId } from "../lib/types";
 
   /** `publicKey`: the vote key, a public key on Core, an address on Mainsail */
   let { network, publicKey, link = false }: { network: NetworkId; publicKey: string; link?: boolean } = $props();
@@ -50,8 +50,12 @@
 
   $effect(() => {
     const k = key;
-    known = names.get(k) ?? null;
-    if (own && known) return;
+    // (not read back through `known`: this effect would then run again for its own change, forever)
+    const saved = names.get(k) ?? null;
+    known = saved;
+    if (own && saved) return;
+    // a Core delegate can never change its name or address: nothing to ask again
+    if (NETWORKS[network].family !== "mainsail" && saved?.name && saved.address) return;
     chain(network)
       .delegate(app.apiUrl(network), publicKey)
       .then((d) => {

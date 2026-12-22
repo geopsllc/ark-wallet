@@ -1,4 +1,4 @@
-import { hasNames, knownName, rememberNames } from "./names";
+import { hasNames, knownName, namesOlderThan, rememberNames } from "./names";
 import { backend } from "./backend";
 import { isAlreadyKnown, noteRateLimit, postWithRetry, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
 import type { ApiTransaction, Delegate, WalletData } from "./types";
@@ -85,6 +85,8 @@ const delegateCache = new Map<string, Delegate>();
  * clicks. The whole directory is ~14 requests of 100, fetched once and refreshed every 30 min.
  */
 const DIRECTORY_TTL_MS = 30 * 60_000;
+/** The names saved on disk are used this long before all those pages are read again. */
+const NAMES_TTL_MS = 12 * 60 * 60_000;
 const directories = new Map<string, { at: number; value: Promise<Map<string, Delegate>> }>();
 
 function delegateDirectory(base: string): Promise<Map<string, Delegate>> {
@@ -118,6 +120,12 @@ function delegateDirectory(base: string): Promise<Map<string, Delegate>> {
   });
   return value;
 }
+
+/** requests under way, shared by everything that needs their answer (see delegate) */
+const delegateReads = new Map<string, Promise<Delegate>>();
+const listReads = new Map<string, Promise<Paged<Delegate>>>();
+/** the newest block seen, per API base (see tipHeight) */
+const lastBlock = new Map<string, any>();
 
 export const ark = {
   async wallet(base: string, address: string, mode: RetryMode = "interactive"): Promise<WalletData> {
@@ -219,10 +227,17 @@ export const ark = {
 
   async delegates(base: string, page: number, search = "", limit = 51): Promise<Paged<Delegate>> {
     const q = search.trim() ? `&username=${encodeURIComponent(`%${search.trim().toLowerCase()}%`)}` : "";
-    const body = await get(base, `/delegates?page=${page}&limit=${limit}&orderBy=rank:asc${q}`);
-    const data = (body.data as any[]).map(mapDelegate);
-    data.forEach((d) => delegateCache.set(base + d.publicKey, d));
-    return { data, totalCount: body.meta?.totalCount ?? data.length, pageCount: body.meta?.pageCount ?? 1 };
+    const p = get(base, `/delegates?page=${page}&limit=${limit}&orderBy=rank:asc${q}`).then((body) => {
+      const data = (body.data as any[]).map(mapDelegate);
+      data.forEach((d) => delegateCache.set(base + d.publicKey, d));
+      return { data, totalCount: body.meta?.totalCount ?? data.length, pageCount: body.meta?.pageCount ?? 1 };
+    });
+    if (page === 1 && !q) {
+      listReads.set(base, p);
+      const done = () => listReads.get(base) === p && listReads.delete(base);
+      p.then(done, done);
+    }
+    return p;
   },
 
   async delegate(base: string, publicKey: string): Promise<Delegate> {
@@ -234,10 +249,22 @@ export const ark = {
       const found = await delegateDirectory(base).then(() => delegateCache.get(key), () => undefined);
       if (found) return found;
     }
-    const { data } = await get(base, `/delegates/${publicKey}`);
-    const d = mapDelegate(data);
-    delegateCache.set(key, d);
-    return d;
+    // several labels ask for the same validator at once: one request, or none when the list of
+    // forging validators being read right now has it
+    const running = delegateReads.get(key);
+    if (running) return running;
+    const p = (async () => {
+      await null; // lets a caller that also wants the list start it first
+      await listReads.get(base)?.catch(() => {});
+      const listed = delegateCache.get(key);
+      if (listed) return listed;
+      const { data } = await get(base, `/delegates/${publicKey}`);
+      const d = mapDelegate(data);
+      delegateCache.set(key, d);
+      return d;
+    })().finally(() => delegateReads.delete(key));
+    delegateReads.set(key, p);
+    return p;
   },
 
   /** Known on-chain name for an address: its registered delegate username, if any. Cached. */
@@ -245,8 +272,8 @@ export const ark = {
     const key = base + address;
     let p = nameCache.get(key);
     if (!p && hasNames(base)) {
-      // answer from the saved names at once; the list is read again in the background
-      delegateDirectory(base).catch(() => {});
+      // answer from the saved names at once; twice a day the list is read again in the background
+      if (namesOlderThan(base, NAMES_TTL_MS)) delegateDirectory(base).catch(() => {});
       return Promise.resolve(knownName(base, address));
     }
     if (!p) {
@@ -289,12 +316,14 @@ export const ark = {
   },
 
   /**
-   * Current chain height. /blockchain answers in ~0.15s; /blocks?orderBy=height:desc takes
-   * 2.5-3.5s and fails about half the time, so the watcher polls this instead.
+   * Current chain height. /blocks/last answers as fast as /blockchain and is the whole block, so
+   * blocksInRange needs no second request for it. (/blocks?orderBy=height:desc takes 2.5-3.5s and
+   * fails about half the time.)
    */
   async tipHeight(base: string): Promise<number> {
-    const body = await get(base, "/blockchain", "background");
-    return body.data.block.height as number;
+    const body = await get(base, "/blocks/last", "background");
+    lastBlock.set(base, body);
+    return body.data.height as number;
   },
 
   /**
@@ -305,7 +334,7 @@ export const ark = {
    */
   async blocksInRange(base: string, from: number, to: number): Promise<{ id: string; height: number; transactions: number }[]> {
     const heights = Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
-    const got = await Promise.all(heights.map((h) => get(base, `/blocks/${h}`, "background").catch(() => null)));
+    const got = await Promise.all(heights.map((h) => (lastBlock.get(base)?.data?.height === h ? lastBlock.get(base) : get(base, `/blocks/${h}`, "background").catch(() => null))));
     return got
       .filter((b) => b?.data?.id)
       .map((b) => ({ id: b.data.id, height: b.data.height, transactions: b.data.transactions ?? 0 }))

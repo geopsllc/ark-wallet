@@ -3,6 +3,7 @@
 // app reads the full delegate or validator list again.
 
 const PREFIX = "names.v1:";
+const AT = "names.at:";
 const mem = new Map<string, Record<string, string>>();
 
 const norm = (address: string) => (address.startsWith("0x") || address.startsWith("0X") ? address.toLowerCase() : address);
@@ -30,6 +31,15 @@ export function hasNames(base: string): boolean {
   return Object.keys(load(base)).length > 0;
 }
 
+/** Whether the saved names are older than `ms` (or there are none). */
+export function namesOlderThan(base: string, ms: number): boolean {
+  try {
+    return !hasNames(base) || !(Date.now() - Number(localStorage.getItem(AT + base)) < ms);
+  } catch {
+    return true;
+  }
+}
+
 /** Replaces the saved names with a freshly read full list. */
 export function rememberNames(base: string, entries: Iterable<[string, string]>) {
   const m: Record<string, string> = {};
@@ -37,5 +47,6 @@ export function rememberNames(base: string, entries: Iterable<[string, string]>)
   mem.set(base, m);
   try {
     localStorage.setItem(PREFIX + base, JSON.stringify(m));
+    localStorage.setItem(AT + base, String(Date.now()));
   } catch {}
 }
