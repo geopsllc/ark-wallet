@@ -7,7 +7,8 @@
   import { app } from "../lib/state.svelte";
   import { chain, sameAddress } from "../lib/chain";
   import { openExternal } from "../lib/backend";
-  import { formatArk, shortAddress } from "../lib/format";
+  import { arkToNumber, formatArk, shortAddress } from "../lib/format";
+  import { bestVote, notPaying, perDay, rewardText, sharingList, sharingOf, type Sharing } from "../lib/rewards";
   import { NETWORKS, type Delegate, type TxDraft, type WalletEntry } from "../lib/types";
 
   let { wallet }: { wallet: WalletEntry } = $props();
@@ -50,6 +51,7 @@
       const r = await chain(wallet.network).delegates(app.apiUrl(wallet.network), page, search, active);
       list = r.data;
       pageCount = r.pageCount;
+      if (page === 1 && !search.trim()) producers = r.data;
       error = ""; // a successful re-read clears an earlier failure
       // the card for the validator you vote for shows its totals too
       const key = votedKey;
@@ -80,6 +82,33 @@
     load();
   });
 
+  // ---------- rewards: what your vote pays, and the vote that would pay the most (lib/rewards.ts) ----------
+  /** the validators with a seat, with their votes now: page 1 of the list without a search */
+  let producers = $state<Delegate[]>([]);
+  let shares = $state<Sharing[] | null>(null);
+  $effect(() => {
+    void app.height[wallet.network]; // asked as blocks arrive, read at most every 10 minutes
+    const n = wallet.network;
+    sharingList(n).then((s) => {
+      if (n === wallet.network) shares = s;
+    });
+  });
+  const weight = $derived(arkToNumber(data?.balance ?? "0"));
+  /** a validator's vote for itself keeps its seat and is usually left out of the split: no projection, no suggestion */
+  const selfVote = $derived(!!votedKey && !!current && sameAddress(current.address, wallet.address));
+  const share = $derived(current ? sharingOf(shares, current.address) : undefined);
+  const nowDay = $derived(shares?.length && current && !selfVote ? perDay(share, current, weight, true, active) : null);
+  const best = $derived(shares && !selfVote ? bestVote(shares, producers, weight, active, (d) => isMine(d.publicKey)) : null);
+  /** under 1% more isn't worth a switch: vote totals move that much by themselves */
+  const settled = $derived(!!best && !!votedKey && (isMine(best.d.publicKey) || (nowDay !== null && best.day < nowDay * 1.01)));
+  const HOW = "its measured share x what it forges a day x your part of its votes (yours included). Shares are measured from real payouts every 6 hours; other voters' changes and fees are not followed.";
+  function shareTitle(s: Sharing, d: Delegate, mine: boolean) {
+    if (notPaying(s)) return `${s.username} has made no payout for over 48 hours`;
+    const day = perDay(s, d, weight, mine, active);
+    const limits = [s.minArk ? `minimum about ${Math.round(s.minArk).toLocaleString("en-US")} ${net.token}` : "", s.capArk ? `counts at most about ${Math.round(s.capArk).toLocaleString("en-US")} ${net.token}` : ""].filter(Boolean).join(", ");
+    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}`;
+  }
+
   function onSearch() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
@@ -91,6 +120,8 @@
   const balanceText = $derived(`${formatArk(data?.balance ?? "0")} ${net.token}`);
 
   function vote(d: Delegate) {
+    const s = sharingOf(shares, d.address);
+    const weightText = s && weight > 0 ? `${balanceText} · about ${rewardText(perDay(s, d, weight, false, active))} ${net.token} a day` : balanceText;
     const switching = votedKey && !isMine(d.publicKey);
     // Mainsail switches with a single vote() call
     const votes = switching && !evm ? [`-${votedKey}`, `+${d.publicKey}`] : [`+${d.publicKey}`];
@@ -101,11 +132,11 @@
         ? [
             ["Unvote", current ? `${current.username}` : shortAddress(votedKey!, 8)],
             ["Vote for", `${d.username || shortAddress(d.address, 8)} (rank ${d.rank})`],
-            ["Voting weight", balanceText],
+            ["Voting weight", weightText],
           ]
         : [
             ["Vote for", `${d.username || shortAddress(d.address, 8)} (rank ${d.rank})`],
-            ["Voting weight", balanceText],
+            ["Voting weight", weightText],
           ],
       fields: { votes },
       total: 0n,
@@ -128,19 +159,40 @@
   }
 </script>
 
+{#snippet suggestion()}
+  {#if best && settled}
+    <span class="small earn" title="Of the validators that share, yours pays you the most (or within 1% of it). Projection: {HOW}"><Icon name="check" size={13} /> Pays you the best</span>
+  {:else if best}
+    {@const b = best}
+    <span class="small earn" title="The vote that would pay this wallet the most. Projection: {HOW}">
+      Best: <b>{b.d.username}</b> ≈ <span><b class="num">{rewardText(b.day)}<Sym network={wallet.network} /></b>/day</span>
+      {#if nowDay !== null}<span class="num up diff">(+{rewardText(b.day - nowDay)})</span>{/if}
+      <button class="xlink pick" onclick={() => vote(b.d)}>{votedKey ? "Switch" : "Vote"}</button>
+    </span>
+  {:else if shares && !shares.length}
+    <span class="small faint" title="The explorer measures shares from payouts every 6 hours and has found none yet">No sharing measured yet</span>
+  {/if}
+{/snippet}
+
 <div class="stack fitlist">
   <div class="current card">
     {#if votedKey}
       <div class="row">
         <div class="vicon"><Icon name="vote" size={20} /></div>
         <div style="flex:1;min-width:0">
-          <div class="muted small">Currently voting for</div>
+          <div class="row headline"><span class="muted small">Currently voting for</span><span class="spacer"></span>{@render suggestion()}</div>
           {#if current}
             <div class="row" style="gap:10px">
               <span class="dname">{current.username || shortAddress(current.address, 8)}</span>
               {#if current.isResigned}<span class="badge red">Resigned</span>
               {:else if current.rank && current.rank <= active}<span class="badge green">Active · #{current.rank}</span>
               {:else}<span class="badge warn">Standby · #{current.rank}</span>{/if}
+              {#if nowDay !== null}
+                {#if share}<span class="badge {notPaying(share) ? 'red' : 'green'}" title={shareTitle(share, current, true)}>{notPaying(share) ? "Not paying" : `Shares ${share.share}%`}</span>{/if}
+                <span class="small earn" title={share ? `Projected rewards for your vote: ${HOW}` : `No public sharing of 50% or more was measured for ${current.username}`}>
+                  {#if share}<span>≈ <b class="num">{rewardText(nowDay)}<Sym network={wallet.network} /></b>/day</span>{:else}<span class="faint">no measured rewards</span>{/if}
+                </span>
+              {/if}
             </div>
             <div class="faint small mono">{current.address}</div>
           {:else}
@@ -162,8 +214,8 @@
     {:else}
       <div class="row">
         <div class="vicon off"><Icon name="vote" size={20} /></div>
-        <div>
-          <div style="font-weight:600">Not voting</div>
+        <div style="flex:1;min-width:0">
+          <div class="row headline"><span style="font-weight:600">Not voting</span><span class="spacer"></span>{@render suggestion()}</div>
           <div class="muted small">Pick a {who} below. Voting is free of risk: your {net.token} never leaves your wallet.</div>
         </div>
       </div>
@@ -191,6 +243,7 @@
         {#each list as d (d.publicKey)}
           {@const own = app.wallets.find((w) => w.network === wallet.network && sameAddress(w.address, d.address))}
           {@const mine = isMine(d.publicKey)}
+          {@const rowShare = sharingOf(shares, d.address)}
           <tr class:mine>
             <td class="num c-rank" class:faint={!d.rank || d.rank > active}>{d.rank || "–"}</td>
             <td>
@@ -198,6 +251,7 @@
                 <span style="font-weight:500">{d.username || shortAddress(d.address, 8)}</span>
                 {#if d.isResigned}<span class="badge red">Resigned</span>{/if}
                 {#if mine}<span class="badge accent">Your vote</span>{/if}
+                {#if rowShare}<span class="badge {notPaying(rowShare) ? 'red' : 'green'}" title={shareTitle(rowShare, d, mine)}>{#if notPaying(rowShare)}Not paying{:else}<span class="wide">Shares</span> {rowShare.share}%{/if}</span>{/if}
               </div>
               <div class="small muted">
                 <!-- same behaviour as addresses in the transaction list: your own wallet opens its panel, others the explorer -->
@@ -255,6 +309,17 @@
       display: none;
     }
   }
+  @container (max-width: 760px) {
+    .wide {
+      display: none;
+    }
+  }
+  /* the card: its first line holds the suggestion too */
+  @container (max-width: 560px) {
+    .diff {
+      display: none;
+    }
+  }
   @container (max-width: 532px) {
     .c-votes {
       display: none;
@@ -262,6 +327,7 @@
   }
   .current {
     padding: 16px 18px;
+    container-type: inline-size;
   }
   .vicon {
     width: 40px;
@@ -281,6 +347,27 @@
   }
   .dname {
     font-size: 16px;
+    font-weight: 600;
+  }
+  .earn {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .earn :global(svg) {
+    align-self: center;
+    color: var(--green);
+  }
+  .up {
+    color: var(--green);
+  }
+  .headline {
+    gap: 10px;
+  }
+  .pick {
+    margin-left: 4px;
+    color: var(--accent);
     font-weight: 600;
   }
   .search {

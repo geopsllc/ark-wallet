@@ -26,7 +26,9 @@ A lightweight, open-source desktop wallet for the [ARK](https://ark.io) blockcha
   links to the explorer.
 - **Send**: transfers and multipayments (up to 64 recipients) with an optional memo (vendor field, 255 bytes; on Mainsail it is appended once after a multipayment's arguments).
 - **Vote**: vote, unvote, or **switch your vote in a single transaction** (`["-old", "+new"]`). Searchable validator list
-  with rank, votes and approval.
+  with rank, votes and approval. Shows what your vote should pay a day and the validator that would pay your balance the
+  most, from the shares [ark.geops.net](https://ark.geops.net) and [mainsail.geops.net](https://mainsail.geops.net)
+  measure from real payouts (one public file; nothing about your wallet is sent).
 - **Fees**: every transaction shows the exact **minimum fee** the network accepts, calculated from its size (memo
   included) with the node's dynamic-fee rules, next to the 7-day **average**, or a custom fee. Your Minimum / Average
   choice is remembered as the default.
