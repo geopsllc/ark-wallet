@@ -15,7 +15,7 @@ export interface TxPage {
 const PREFIX = "txs.v1:";
 /** pages kept in memory */
 const MAX_PAGES = 40;
-/** rows and bytes kept on disk per wallet (one payout to hundreds of voters is large) */
+/** rows and characters kept on disk per wallet */
 const DISK_ROWS = 25;
 const DISK_CHARS = 300_000;
 
@@ -36,6 +36,14 @@ export function savedPage(base: string, address: string, filter: string, page: n
   }
 }
 
+/** A payout received: of its (often hundreds of) recipients, only this wallet's part is shown, so only that is kept. */
+function slim(t: ApiTransaction, address: string): ApiTransaction {
+  const payments = t.asset?.payments as { recipientId: string }[] | undefined;
+  const same = (a: string) => a?.toLowerCase() === address.toLowerCase();
+  if (!payments || payments.length < 2 || same(t.sender)) return t;
+  return { ...t, asset: { ...t.asset, payments: payments.filter((x) => same(x.recipientId)) } };
+}
+
 export function savePage(base: string, address: string, filter: string, page: number, size: number, p: TxPage) {
   const key = keyOf(base, address, filter, page, size);
   mem.delete(key);
@@ -43,7 +51,7 @@ export function savePage(base: string, address: string, filter: string, page: nu
   if (mem.size > MAX_PAGES) mem.delete(mem.keys().next().value!);
   if (filter !== "all" || page !== 1) return;
   try {
-    const text = JSON.stringify({ ...p, data: p.data.slice(0, DISK_ROWS) });
+    const text = JSON.stringify({ ...p, data: p.data.slice(0, DISK_ROWS).map((t) => slim(t, address)) });
     if (text.length <= DISK_CHARS) localStorage.setItem(diskKey(base, address), text);
     else localStorage.removeItem(diskKey(base, address));
   } catch {}
