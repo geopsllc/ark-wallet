@@ -51,9 +51,14 @@ export function savePage(base: string, address: string, filter: string, page: nu
   if (mem.size > MAX_PAGES) mem.delete(mem.keys().next().value!);
   if (filter !== "all" || page !== 1) return;
   try {
-    const text = JSON.stringify({ ...p, data: p.data.slice(0, DISK_ROWS).map((t) => slim(t, address)) });
-    if (text.length <= DISK_CHARS) localStorage.setItem(diskKey(base, address), text);
-    else localStorage.removeItem(diskKey(base, address));
+    // payouts sent keep all their recipients: when 25 such rows are too much, fewer are kept
+    for (let rows = DISK_ROWS; rows > 0; rows = Math.floor(rows / 2)) {
+      const text = JSON.stringify({ ...p, data: p.data.slice(0, rows).map((t) => slim(t, address)) });
+      if (text.length > DISK_CHARS) continue;
+      localStorage.setItem(diskKey(base, address), text);
+      return;
+    }
+    localStorage.removeItem(diskKey(base, address));
   } catch {}
 }
 
