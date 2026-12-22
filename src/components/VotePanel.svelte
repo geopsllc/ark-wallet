@@ -106,7 +106,7 @@
     if (notPaying(s)) return `${s.username} has made no payout for over 48 hours`;
     const day = perDay(s, d, weight, mine, active);
     const limits = [s.minArk ? `minimum about ${Math.round(s.minArk).toLocaleString("en-US")} ${net.token}` : "", s.capArk ? `counts at most about ${Math.round(s.capArk).toLocaleString("en-US")} ${net.token}` : ""].filter(Boolean).join(", ");
-    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}${payoutNotes(s).map((n) => ` ${n}`).join("")}`;
+    return `Pays its voters ${s.share}% of what it forges${limits ? ` (${limits})` : ""}.${weight > 0 ? ` For your balance: about ${rewardText(day)} ${net.token} a day.` : ""}`;
   }
 
   function onSearch() {
@@ -192,7 +192,10 @@
               {:else if current.rank && current.rank <= active}<span class="badge green"><span class="word">Active ·</span> #{current.rank}</span>
               {:else}<span class="badge warn">Standby · #{current.rank}</span>{/if}
               {#if nowDay !== null}
-                {#if share}<span class="badge {notPaying(share) ? 'red' : 'green'}" title={shareTitle(share, current, true)}>{#if notPaying(share)}Not paying{:else}<span class="word">Shares</span> {share.share}%{/if}</span>{/if}
+                {#if share}<span class="badge {notPaying(share) ? 'red' : 'green'}" title={shareTitle(share, current, true)}>{#if notPaying(share)}Not paying{:else}<span class="word">Shares</span> {share.share}%{/if}</span>
+                  {@const myNotes = payoutNotes(share)}
+                  {#if myNotes.length}<span class="caution" title={myNotes.join(" ")}><Icon name="alert" size={14} /></span>{/if}
+                {/if}
                 <span class="small earn" title={share ? `Projected rewards for your vote: ${HOW}` : `No public sharing of 50% or more was measured for ${current.username}`}>
                   {#if share}<span>≈ <b class="num">{rewardText(nowDay)}<Sym network={wallet.network} /></b>/day</span>{:else}<span class="faint">no measured rewards</span>{/if}
                 </span>
@@ -259,7 +262,10 @@
                 <span style="font-weight:500">{d.username || shortAddress(d.address, 8)}</span>
                 {#if d.isResigned}<span class="badge red">Resigned</span>{/if}
                 {#if mine}<span class="badge accent">Your vote</span>{/if}
-                {#if rowShare}<span class="badge {notPaying(rowShare) ? 'red' : 'green'}" title={shareTitle(rowShare, d, mine)}>{#if notPaying(rowShare)}Not paying{:else}<span class="wide">Shares</span> {rowShare.share}%{/if}</span>{/if}
+                {#if rowShare}<span class="badge {notPaying(rowShare) ? 'red' : 'green'}" title={shareTitle(rowShare, d, mine)}>{#if notPaying(rowShare)}Not paying{:else}<span class="wide">Shares</span> {rowShare.share}%{/if}</span>
+                  {@const rowNotes = payoutNotes(rowShare)}
+                  {#if rowNotes.length}<span class="caution" title={rowNotes.join(" ")}><Icon name="alert" size={14} /></span>{/if}
+                {/if}
               </div>
               <div class="small muted">
                 <!-- same behaviour as addresses in the transaction list: your own wallet opens its panel, others the explorer -->
@@ -380,6 +386,7 @@
   }
   .caution {
     display: inline-flex;
+    flex-shrink: 0;
     color: var(--warn);
   }
   .up {
