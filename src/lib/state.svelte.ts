@@ -1,6 +1,7 @@
 import { backend } from "./backend";
 import { chain, sameAddress } from "./chain";
-import { ms, noteBlockTransactions } from "./mainsail";
+import { changesNames, liveValidatorsOn, mapTxs, mergeLiveValidators, ms, noteBlockTransactions, setLiveValidators } from "./mainsail";
+import { LiveFeed, trimIndexer, type LiveSnapshot } from "./live";
 import { fetchHistory, fetchPrice, type PriceInfo } from "./price";
 import { describeTx, involves, type TxRow } from "./txinfo";
 import { pickColor } from "./colors";
@@ -38,6 +39,10 @@ export interface TxEvent {
 const BLOCK_POLL_MS = 8000;
 /** More new blocks than this since the last poll (asleep/offline): reload wallets instead of scanning blocks. */
 const MAX_BLOCK_GAP = 20;
+/** Hidden for this long, the app closes its live stream (and picks up there when shown again). */
+const HIDDEN_MS = 10 * 60_000;
+/** The network the live stream is for. */
+const LIVE_NET: NetworkId = "testnet";
 
 interface Toast {
   id: number;
@@ -154,6 +159,11 @@ class AppState {
     return (this.settings.rpcUrls?.[network] || NETWORKS[network].defaultRpc || "").replace(/\/+$/, "");
   }
 
+  /** Mainsail: the indexer that sends blocks live; "" when there is none */
+  indexerUrl(network: NetworkId): string {
+    return trimIndexer(this.settings.indexerUrls?.[network] ?? NETWORKS[network].defaultIndexer ?? "");
+  }
+
   explorerTx(network: NetworkId, id: string) {
     return `${NETWORKS[network].explorer}/transactions/${id}`;
   }
@@ -219,6 +229,7 @@ class AppState {
     this.refreshPrice();
     this.restartTimer();
     this.startWatcher();
+    document.addEventListener("visibilitychange", () => this.visibility(document.hidden));
   }
 
   // ---------- live block watcher ----------
@@ -227,12 +238,130 @@ class AppState {
     if (this.watchTimer) clearInterval(this.watchTimer);
     const tick = () => {
       const nets = new Set(this.wallets.map((w) => w.network));
+      this.syncLive(nets.has(LIVE_NET));
       for (const n of nets) this.watchNetwork(n);
     };
     tick();
     this.watchTimer = setInterval(tick, BLOCK_POLL_MS);
     // read the delegate / validator names now, so transaction tables draw names on their first visit
     for (const n of new Set(this.wallets.map((w) => w.network))) chain(n).addressName(this.apiUrl(n), "").catch(() => {});
+  }
+
+  // ---------- live blocks from the Mainsail indexer (live.ts); polling takes over whenever it can't be used ----------
+
+  private live = new LiveFeed(
+    { get: backend.httpGet, open: backend.liveOpen, close: backend.liveClose },
+    {
+      snapshot: (s) => this.liveSnapshot(s),
+      block: (b) => this.liveBlock(b.block.number, b.transactions),
+      votes: mergeLiveValidators,
+      round: (r) => void (this.seats[LIVE_NET] = r.validators.length),
+    },
+  );
+  /** the indexer and API it was started for */
+  private liveFor = "";
+  private liveGenesis = "";
+  /** transactions already announced, so none is twice (newest last) */
+  private noticed = new Set<string>();
+  private hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Run the stream while there is a Mainsail wallet and an indexer; start over when either URL changes. */
+  private syncLive(wanted: boolean) {
+    const url = wanted ? this.indexerUrl(LIVE_NET) : "";
+    const key = url && `${url}|${this.apiUrl(LIVE_NET)}`;
+    if (key !== this.liveFor) {
+      this.liveFor = key;
+      setLiveValidators("", null);
+      this.live.start(url);
+    }
+    liveValidatorsOn(this.live.usable());
+  }
+
+  /** Called when the window is hidden or shown. */
+  visibility(hidden: boolean) {
+    clearTimeout(this.hiddenTimer);
+    if (hidden) this.hiddenTimer = setTimeout(() => this.live.pause(), HIDDEN_MS);
+    else this.live.resume();
+  }
+
+  private async liveSnapshot(s: LiveSnapshot): Promise<boolean> {
+    const net = LIVE_NET;
+    const base = this.apiUrl(net);
+    const key = this.liveFor;
+    // another chain than the API's (a custom node, or a reset only one of them has seen): keep polling
+    const check = s.blocks[Math.min(5, s.blocks.length - 1)];
+    if ((await ms.hasBlock(base, check.number, check.hash)) === false) return false;
+    const txs = await mapTxs(s.transactions);
+    if (key !== this.liveFor) return false; // the settings changed meanwhile
+    if (this.liveGenesis && this.liveGenesis !== s.genesisHash) this.chainReset(net);
+    this.liveGenesis = s.genesisHash;
+    this.seats[net] = s.round.validators.length;
+    setLiveValidators(base, s.validators, s.supply);
+    const newest = s.blocks[0].number;
+    const prev = this.lastHeight[net];
+    if (prev !== undefined && newest <= prev) return true;
+    this.height[net] = this.lastHeight[net] = newest;
+    if (prev === undefined) return true;
+    const missed = s.blocks.filter((b) => b.number > prev);
+    const newer = txs.filter((_, i) => s.transactions[i].blockNumber > prev);
+    const whole = missed.length === newest - prev && missed.reduce((n, b) => n + (b.transactionsCount ?? 0), 0) === newer.length;
+    if (newest - prev <= MAX_BLOCK_GAP && whole) this.afterApi(net, newest, newer, this.announce(net, newer.reverse()));
+    else for (const w of this.wallets) if (w.network === net) this.refreshWallet(w, "background");
+    return true;
+  }
+
+  private liveBlock(number: number, raw: any[]): boolean {
+    const net = LIVE_NET;
+    const last = this.lastHeight[net] ?? 0;
+    if (number <= last) return number === last;
+    this.height[net] = this.lastHeight[net] = number;
+    if (raw.length) void mapTxs(raw).then((txs) => this.afterApi(net, number, txs, this.announce(net, txs)));
+    return true;
+  }
+
+  private due = new Map<NetworkId, { height: number; txs: ApiTransaction[]; ids: Set<string> }>();
+  private waitingForApi = false;
+  /** The stream is a little ahead of the API: read balances (and names) once the API has the block too. */
+  private async afterApi(net: NetworkId, height: number, txs: ApiTransaction[], touched: Set<string>) {
+    const names = changesNames(txs);
+    if (names) setLiveValidators("", null); // the stream doesn't say who is new or renamed: back to the API's list
+    if (!touched.size && !names) return;
+    const d = this.due.get(net) ?? { height, txs: [], ids: new Set<string>() };
+    d.height = Math.max(d.height, height);
+    d.txs.push(...txs);
+    touched.forEach((id) => d.ids.add(id));
+    this.due.set(net, d);
+    if (this.waitingForApi) return;
+    this.waitingForApi = true;
+    const base = this.apiUrl(net);
+    for (let i = 0; i < 15; i++) {
+      const tip = await ms.tipHeight(base).catch(() => 0);
+      if (tip >= d.height) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    this.waitingForApi = false;
+    this.due.delete(net);
+    noteBlockTransactions(base, d.txs);
+    for (const w of this.wallets) if (d.ids.has(w.id)) this.refreshWallet(w, "background");
+  }
+
+  /** Show a card for each transaction of your wallets; returns the wallets they touch. */
+  private announce(net: NetworkId, txs: ApiTransaction[]): Set<string> {
+    const mine = this.wallets.filter((w) => w.network === net);
+    const touched = new Set<string>();
+    for (const tx of txs) {
+      const hit = mine.filter((w) => involves(tx, w.address));
+      if (!hit.length) continue;
+      hit.forEach((w) => touched.add(w.id));
+      if (this.noticed.has(tx.id)) continue;
+      this.noticed.add(tx.id);
+      if (this.noticed.size > 1000) this.noticed.delete(this.noticed.values().next().value!);
+      // one card per transaction: a transfer between your own wallets shows once, from the
+      // sending wallet ("Sent … to <your other wallet>"), not as a Sent and a Received card
+      const w = hit.find((x) => sameAddress(x.address, tx.sender)) ?? hit[0];
+      this.events.push({ key: tx.id, walletId: w.id, network: net, tx, row: describeTx(tx, w.address), at: Date.now() });
+    }
+    return touched;
   }
 
   /** The network was reset under a running app: forget what was learned on the old chain and reload. */
@@ -245,7 +374,8 @@ class AppState {
   }
 
     private async watchNetwork(net: NetworkId) {
-    if (this.watching[net]) return;
+    const live = () => net === LIVE_NET && this.live.usable();
+    if (this.watching[net] || live()) return;
     this.watching[net] = true;
     try {
       const base = this.apiUrl(net);
@@ -261,6 +391,7 @@ class AppState {
           .catch(() => (this.seatsAt[net] = 0));
       }
       const newest = await chain(net).tipHeight(base);
+      if (live()) return; // the stream took over meanwhile
       const last = this.lastHeight[net] ?? 0;
       // a node a few blocks behind the one that answered last time: nothing new
       if (newest < last && last - newest <= MAX_BLOCK_GAP) return;
@@ -285,24 +416,14 @@ class AppState {
       }
       const blocks = await chain(net).blocksInRange(base, prev + 1, newest);
       // the API can lag a moment behind /blockchain: only advance once every block is visible
-      if (blocks.length < newest - prev) return;
+      if (blocks.length < newest - prev || live()) return;
       const touched = new Set<string>();
       for (const b of blocks.filter((b) => b.transactions > 0)) {
         const txs = await chain(net).blockTransactions(base, b.id);
         if (NETWORKS[net].family === "mainsail") noteBlockTransactions(base, txs);
-        for (const tx of txs) {
-          const hit = mine.filter((w) => involves(tx, w.address));
-          if (!hit.length) continue;
-          hit.forEach((w) => touched.add(w.id));
-          // one card per transaction: a transfer between your own wallets shows once, from the
-          // sending wallet ("Sent … to <your other wallet>"), not as a Sent and a Received card
-          const w = hit.find((x) => sameAddress(x.address, tx.sender)) ?? hit[0];
-          const key = tx.id;
-          if (!this.events.some((e) => e.key === key)) {
-            this.events.push({ key, walletId: w.id, network: net, tx, row: describeTx(tx, w.address), at: Date.now() });
-          }
-        }
+        this.announce(net, txs).forEach((id) => touched.add(id));
       }
+      if (live()) return;
       this.lastHeight[net] = newest;
       for (const w of mine) if (touched.has(w.id)) this.refreshWallet(w, "background");
     } catch {
@@ -638,8 +759,8 @@ class AppState {
     this.refreshPrice();
   }
 
-  /** Mainsail: custom transaction API / JSON-RPC (null = the official one). Saved with the next setApiUrl. */
-  setMainsailUrls(network: NetworkId, txApi: string | null, rpc: string | null) {
+  /** Mainsail: custom transaction API / JSON-RPC / indexer (null = the built-in one). Saved with the next setApiUrl. */
+  setMainsailUrls(network: NetworkId, txApi: string | null, rpc: string | null, indexer: string | null) {
     const n = NETWORKS[network];
     const tx = { ...(this.settings.txApiUrls ?? {}) };
     const rp = { ...(this.settings.rpcUrls ?? {}) };
@@ -649,6 +770,10 @@ class AppState {
     else delete rp[network];
     this.settings.txApiUrls = tx;
     this.settings.rpcUrls = rp;
+    const ix = { ...(this.settings.indexerUrls ?? {}) };
+    if (indexer === null || trimIndexer(indexer) === n.defaultIndexer) delete ix[network];
+    else ix[network] = trimIndexer(indexer); // "" turns it off
+    this.settings.indexerUrls = ix;
   }
 
   setApiUrl(network: NetworkId, url: string | null) {

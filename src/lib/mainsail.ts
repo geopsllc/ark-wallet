@@ -205,6 +205,9 @@ function mapTx(t: any): ApiTransaction {
   return tx;
 }
 
+/** Transactions in the REST API's shape (the indexer's stream sends the same). */
+export const mapTxs = (raw: any[]) => checksumPayments(raw.map(mapTx));
+
 /** Decoded multipayment recipients come out lower case: give them their EIP-55 form, like the API's own addresses. */
 async function checksumPayments(txs: ApiTransaction[]): Promise<ApiTransaction[]> {
   const all = txs.flatMap((t) => (t.asset?.payments ?? []).map((p: any) => p.recipientId as string));
@@ -237,7 +240,45 @@ export function noteBlockTransactions(base: string, txs: ApiTransaction[]) {
   if (txs.some((t) => sameAddress(t.recipient ?? "", CONSENSUS) || sameAddress(t.recipient ?? "", USERNAMES))) directories.delete(base);
 }
 
+/** Whether these change validator names or add a validator. */
+export const changesNames = (txs: ApiTransaction[]) => txs.some((t) => sameAddress(t.recipient ?? "", USERNAMES) || (t.typeGroup === 1 && t.type === 2));
+
+// The indexer's validators, kept current by its stream: used in place of the API's list while it runs.
+let live: { base: string; on: boolean; supply: bigint; rows: Map<string, any>; list: Delegate[] | null } | null = null;
+
+/** Takes the snapshot's validators; null forgets them (their names or number changed). */
+export function setLiveValidators(base: string, rows: any[] | null, supply: string | null = null) {
+  live = rows && { base, on: true, supply: BigInt(supply ?? 0), rows: new Map(rows.map((v) => [v.address, v])), list: null };
+  if (rows) rememberNames(base, rows.map((v) => [v.address, v.username || ""] as [string, string]));
+}
+/** New votes and ranks of some validators. */
+export function mergeLiveValidators(rows: any[]) {
+  if (!live) return;
+  if (rows.some((v) => !live!.rows.has(v.address))) return void (live = null);
+  for (const v of rows) live.rows.set(v.address, { ...live.rows.get(v.address), ...v });
+  live.list = null;
+}
+/** Off while the indexer can't be used. */
+export function liveValidatorsOn(on: boolean) {
+  if (live) live.on = on;
+}
+function liveList(l: NonNullable<typeof live>): Delegate[] {
+  return (l.list ??= [...l.rows.values()]
+    .map((v) => ({
+      username: v.username || "",
+      address: v.address,
+      publicKey: v.address,
+      votes: weiToArktoshi(v.votes),
+      rank: v.rank ?? 0,
+      isResigned: !!v.resigned,
+      approval: l.supply > 0n ? Number((BigInt(v.votes ?? 0) * 1_000_000n) / l.supply) / 10_000 : undefined,
+      producedBlocks: v.produced,
+    }))
+    .sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9)));
+}
+
 function validatorDirectory(base: string): Promise<Delegate[]> {
+  if (live?.on && live.base === base) return Promise.resolve(liveList(live));
   const hit = directories.get(base);
   if (hit && Date.now() - hit.at < DIRECTORY_TTL_MS) return hit.value;
   const value = (async () => {
@@ -401,6 +442,16 @@ export const ms = {
   async tipHeight(base: string): Promise<number> {
     const body = await get(base, "/blockchain", "background");
     return body.data.block.number as number;
+  },
+
+  /** Whether this block is on the chain the API serves; null when it can't say. */
+  async hasBlock(base: string, number: number, hash: string): Promise<boolean | null> {
+    try {
+      const body = await get(base, `/blocks/${number}`, "background");
+      return body.data?.hash === undefined ? null : body.data.hash === hash;
+    } catch (e) {
+      return e instanceof ApiError && e.status === 404 ? false : null;
+    }
   },
 
   async blocksInRange(base: string, from: number, to: number): Promise<{ id: string; height: number; transactions: number }[]> {

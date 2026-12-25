@@ -1,6 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import type { LiveMsg } from "./live";
 
 export interface HttpResponse {
   status: number;
@@ -61,6 +62,13 @@ export const backend = {
     invoke<boolean>("ms_verify_message", { message, signer, signature }),
   httpGet: (url: string) => invoke<HttpResponse>("http_get", { url }),
   httpPost: (url: string, body: unknown) => invoke<HttpResponse>("http_post", { url, body }),
+  /** the one live stream (see live.ts); opening it closes an earlier one */
+  liveOpen: (url: string, take: (m: LiveMsg) => void) => {
+    const on = new Channel<LiveMsg>();
+    on.onmessage = take;
+    return invoke<void>("live_open", { url, on });
+  },
+  liveClose: () => void invoke<void>("live_close").catch(() => {}),
   loadState: () => invoke<any>("load_state"),
   saveState: (state: unknown) => invoke<void>("save_state", { state }),
 };

@@ -2,7 +2,8 @@
   import Icon from "./Icon.svelte";
   import { app } from "../lib/state.svelte";
   import { updates } from "../lib/updates.svelte";
-  import { openExternal } from "../lib/backend";
+  import { backend, openExternal } from "../lib/backend";
+  import { readSnapshot, trimIndexer } from "../lib/live";
   import { ark } from "../lib/ark";
   import { ms } from "../lib/mainsail";
   import { CURRENCIES } from "../lib/price";
@@ -18,6 +19,8 @@
   // Mainsail nodes serve signed transactions and JSON-RPC on their own endpoints
   let txUrls = $state<Partial<Record<NetworkId, string>>>({ testnet: app.txApiUrl("testnet") });
   let rpcUrls = $state<Partial<Record<NetworkId, string>>>({ testnet: app.rpcUrl("testnet") });
+  // optional: sends new blocks live, so they need no polling; empty = none
+  let indexerUrls = $state<Partial<Record<NetworkId, string>>>({ testnet: app.indexerUrl("testnet") });
   const isCustom = (id: NetworkId) => !!(app.settings.apiUrls[id] || app.settings.txApiUrls?.[id] || app.settings.rpcUrls?.[id]);
   let status = $state<Record<string, { kind: "ok" | "error" | "busy"; text: string }>>({});
 
@@ -34,7 +37,24 @@
           status[id] = { kind: "error", text: `This node serves a different network (${r.symbol})` };
           return false;
         }
-        status[id] = { kind: "ok", text: `Connected · block ${r.height.toLocaleString()} · chain ${chainId}${r.version ? ` · Mainsail ${r.version}` : ""}` };
+        const indexer = trimIndexer(indexerUrls[id] ?? "");
+        let live = "no indexer";
+        if (indexer) {
+          try {
+            const s = await readSnapshot({ get: backend.httpGet }, indexer);
+            const b = s.blocks[Math.min(5, s.blocks.length - 1)];
+            if ((await ms.hasBlock(urls[id].trim(), b.number, b.hash)) === false) throw new Error("The indexer follows another chain");
+            live = "indexer live";
+          } catch (e: any) {
+            // one that is only down now doesn't stop the other endpoints from being saved
+            if (indexer !== app.indexerUrl(id)) {
+              status[id] = { kind: "error", text: `Indexer: ${e?.message ?? e}` };
+              return false;
+            }
+            live = "indexer not available, blocks are polled";
+          }
+        }
+        status[id] = { kind: "ok", text: `Connected · block ${r.height.toLocaleString()} · chain ${chainId}${r.version ? ` · Mainsail ${r.version}` : ""} · ${live}` };
         return true;
       }
       const r = await ark.probe(urls[id].trim());
@@ -55,7 +75,7 @@
 
   async function save(id: NetworkId) {
     if (await test(id)) {
-      if (NETWORKS[id].family === "mainsail") app.setMainsailUrls(id, txUrls[id] ?? null, rpcUrls[id] ?? null);
+      if (NETWORKS[id].family === "mainsail") app.setMainsailUrls(id, txUrls[id] ?? null, rpcUrls[id] ?? null, indexerUrls[id] ?? "");
       app.setApiUrl(id, urls[id]);
       app.toast("ok", `${NETWORKS[id].name} API saved`);
     }
@@ -66,10 +86,11 @@
     if (NETWORKS[id].family === "mainsail") {
       txUrls[id] = NETWORKS[id].defaultTxApi;
       rpcUrls[id] = NETWORKS[id].defaultRpc;
-      app.setMainsailUrls(id, null, null);
+      indexerUrls[id] = NETWORKS[id].defaultIndexer;
+      app.setMainsailUrls(id, null, null, null);
     }
     app.setApiUrl(id, null);
-    status[id] = { kind: "ok", text: NETWORKS[id].family === "mainsail" ? "Using the official Mainsail endpoints" : "Using the official ARK API" };
+    status[id] = { kind: "ok", text: NETWORKS[id].family === "mainsail" ? "Using the default endpoints" : "Using the official ARK API" };
   }
 
   // ---- USDC/USDT payout address book (Exchange tab); coin and network are picked together ("usdc:polygon") ----
@@ -157,13 +178,16 @@
             <div class="row">
               <button class="btn" onclick={() => test(id)}>Test</button>
               <button class="btn primary" onclick={() => save(id)}>Save</button>
-              <button class="btn ghost" title="Reset to the official endpoints" onclick={() => reset(id)}><Icon name="refresh" size={14} /></button>
+              <button class="btn ghost" title="Reset to the default endpoints" onclick={() => reset(id)}><Icon name="refresh" size={14} /></button>
             </div>
             <span class="faint small">Transactions</span>
             <input bind:value={txUrls[id]} class="mono" spellcheck="false" />
             <span></span>
             <span class="faint small">JSON-RPC</span>
             <input bind:value={rpcUrls[id]} class="mono" spellcheck="false" />
+            <span></span>
+            <span class="faint small" title="An ARK Gateway that sends new blocks and payments live. Without one, blocks are checked every 8 s.">Indexer (optional)</span>
+            <input bind:value={indexerUrls[id]} class="mono" spellcheck="false" placeholder="None: blocks are checked every 8 s" />
             <span></span>
           </div>
         {:else}

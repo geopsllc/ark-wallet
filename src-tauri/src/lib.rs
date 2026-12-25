@@ -1,5 +1,6 @@
 pub mod crypto;
-pub mod mainsail;
+pub mod live;
+mod mainsail;
 pub mod tx;
 
 use serde::Serialize;
@@ -488,6 +489,8 @@ pub fn run() {
             address_from_public_key,
             http_get,
             http_post,
+            live::live_open,
+            live::live_close,
             exchange_post,
             evm_address_check,
             ms_derive_wallet,

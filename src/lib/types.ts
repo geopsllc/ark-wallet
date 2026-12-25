@@ -20,6 +20,8 @@ export interface NetworkDef {
   defaultTxApi?: string;
   /** Mainsail only: JSON-RPC endpoint (gas estimates, contract reads) */
   defaultRpc?: string;
+  /** Mainsail only: the indexer that sends new blocks live (an ARK Gateway); optional */
+  defaultIndexer?: string;
   /** Test networks only: where free test coins come from */
   faucet?: string;
   explorer: string;
@@ -59,6 +61,7 @@ export const NETWORKS: Record<NetworkId, NetworkDef> = {
     defaultApi: "https://testnet.mainsailhq.com/api",
     defaultTxApi: "https://testnet.mainsailhq.com/tx/api",
     defaultRpc: "https://testnet.mainsailhq.com/rpc/api",
+    defaultIndexer: "https://msi.geops.net",
     faucet: "https://faucet-demo.mainsailhq.com/",
     explorer: "https://mainsail.geops.net",
     addressPrefix: "0x",
@@ -91,6 +94,8 @@ export interface Settings {
   /** Mainsail: custom transaction API and JSON-RPC endpoints (a node serves them on their own ports) */
   txApiUrls?: Partial<Record<NetworkId, string>>;
   rpcUrls?: Partial<Record<NetworkId, string>>;
+  /** Mainsail: another indexer; "" = none (blocks are polled) */
+  indexerUrls?: Partial<Record<NetworkId, string>>;
   currency: string;
   feeChoice: FeeChoice;
   refreshSeconds: number;

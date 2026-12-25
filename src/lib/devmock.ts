@@ -4,6 +4,21 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const KEY = "ark-wallet-dev-state";
 
+/** the live stream, read with EventSource (the app reads it in Rust, src-tauri/src/live.rs) */
+let stream: EventSource | null = null;
+function openStream(url: string, channel: any) {
+  stream?.close();
+  const es = (stream = new EventSource(url));
+  const send = (m: unknown) => stream === es && channel.onmessage(m);
+  es.onopen = () => send({ kind: "open" });
+  for (const name of ["block", "fix", "votes", "round", "reset"])
+    es.addEventListener(name, (m) => send({ kind: "event", id: (m as MessageEvent).lastEventId, name, data: (m as MessageEvent).data }));
+  es.onerror = () => {
+    es.close();
+    send({ kind: "closed", status: 0, error: "" });
+  };
+}
+
 export function installDevMock() {
   mockWindows("main");
   mockIPC(async (cmd, args: any) => {
@@ -18,6 +33,12 @@ export function installDevMock() {
         const ra = parseFloat(r.headers.get("retry-after") ?? "");
         return { status: r.status, body, retryAfter: Number.isFinite(ra) ? ra : null };
       }
+      case "live_open":
+        return openStream(args.url, args.on);
+      case "live_close":
+        stream?.close();
+        stream = null;
+        return null;
       case "exchange_post": {
         // the local Exchange Worker (its own repo, `npm run dev`) allows the dev preview's origin (DEV_ORIGIN)
         const r = await fetch("http://127.0.0.1:8787" + args.path, {

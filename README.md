@@ -51,6 +51,10 @@ A lightweight, open-source desktop wallet for the [ARK](https://ark.io) blockcha
 - **Custom API**: every network uses the official API by default (`https://api.ark.io/api`; for the testnet
   `https://testnet.mainsailhq.com` REST, transaction and JSON-RPC endpoints), and you can point it at your own node.
   The node is checked before it is saved.
+- **Live Mainsail blocks** (optional): new blocks and payments come from an indexer
+  ([ARK Gateway](https://github.com/geopsllc/ark-gateway), `https://msi.geops.net` by default) as they happen. It is
+  never told your addresses; balances and sending stay on the network's API. Empty the field in Settings to turn it off;
+  without it, blocks are checked every 8 s.
 
 ## Security model
 
