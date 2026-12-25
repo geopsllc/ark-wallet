@@ -11,7 +11,7 @@ function openStream(url: string, channel: any) {
   const es = (stream = new EventSource(url));
   const send = (m: unknown) => stream === es && channel.onmessage(m);
   es.onopen = () => send({ kind: "open" });
-  for (const name of ["block", "fix", "votes", "round", "reset"])
+  for (const name of ["block", "fix", "votes", "validators", "round", "reset"])
     es.addEventListener(name, (m) => send({ kind: "event", id: (m as MessageEvent).lastEventId, name, data: (m as MessageEvent).data }));
   es.onerror = () => {
     es.close();

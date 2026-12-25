@@ -33,6 +33,8 @@ export interface LiveHandlers {
   /** true when the block is as new as the newest one known */
   block(b: { block: { number: number }; transactions: any[] }): boolean;
   votes(changed: any[]): void;
+  /** new or renamed validators, whole (gateways from 0.1.2 on) */
+  validators(changed: any[]): void;
   round(r: { validators: string[] }): void;
 }
 
@@ -198,6 +200,7 @@ export class LiveFeed {
         this.failures = 0;
         if (this.on.block(d)) this.freshAt = Date.now();
       } else if (name === "votes") this.on.votes(d);
+      else if (name === "validators") this.on.validators(d);
       else if (name === "round") this.on.round(d);
       // "fix" corrects the round or time of a block already taken: nothing here shows those
     } catch (e) {

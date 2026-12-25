@@ -1,6 +1,6 @@
 import { backend } from "./backend";
 import { chain, sameAddress } from "./chain";
-import { changesNames, liveValidatorsOn, mapTxs, mergeLiveValidators, ms, noteBlockTransactions, setLiveValidators } from "./mainsail";
+import { liveValidatorsOn, mapTxs, mergeLiveValidators, ms, noteBlockTransactions, replaceLiveValidators, setLiveValidators, watchLiveNames } from "./mainsail";
 import { LiveFeed, trimIndexer, type LiveSnapshot } from "./live";
 import { fetchHistory, fetchPrice, type PriceInfo } from "./price";
 import { describeTx, involves, type TxRow } from "./txinfo";
@@ -255,6 +255,7 @@ class AppState {
       snapshot: (s) => this.liveSnapshot(s),
       block: (b) => this.liveBlock(b.block.number, b.transactions),
       votes: mergeLiveValidators,
+      validators: replaceLiveValidators,
       round: (r) => void (this.seats[LIVE_NET] = r.validators.length),
     },
   );
@@ -315,16 +316,20 @@ class AppState {
     const last = this.lastHeight[net] ?? 0;
     if (number <= last) return number === last;
     this.height[net] = this.lastHeight[net] = number;
-    if (raw.length) void mapTxs(raw).then((txs) => this.afterApi(net, number, txs, this.announce(net, txs)));
+    if (raw.length) {
+      const names = watchLiveNames(raw); // before the next event, which may already bring the name
+      void mapTxs(raw).then((txs) => {
+        noteBlockTransactions(this.apiUrl(net), txs);
+        this.afterApi(net, number, txs, this.announce(net, txs), names);
+      });
+    }
     return true;
   }
 
   private due = new Map<NetworkId, { height: number; txs: ApiTransaction[]; ids: Set<string> }>();
   private waitingForApi = false;
   /** The stream is a little ahead of the API: read balances (and names) once the API has the block too. */
-  private async afterApi(net: NetworkId, height: number, txs: ApiTransaction[], touched: Set<string>) {
-    const names = changesNames(txs);
-    if (names) setLiveValidators("", null); // the stream doesn't say who is new or renamed: back to the API's list
+  private async afterApi(net: NetworkId, height: number, txs: ApiTransaction[], touched: Set<string>, names = false) {
     if (!touched.size && !names) return;
     const d = this.due.get(net) ?? { height, txs: [], ids: new Set<string>() };
     d.height = Math.max(d.height, height);

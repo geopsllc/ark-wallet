@@ -240,23 +240,57 @@ export function noteBlockTransactions(base: string, txs: ApiTransaction[]) {
   if (txs.some((t) => sameAddress(t.recipient ?? "", CONSENSUS) || sameAddress(t.recipient ?? "", USERNAMES))) directories.delete(base);
 }
 
-/** Whether these change validator names or add a validator. */
-export const changesNames = (txs: ApiTransaction[]) => txs.some((t) => sameAddress(t.recipient ?? "", USERNAMES) || (t.typeGroup === 1 && t.type === 2));
-
 // The indexer's validators, kept current by its stream: used in place of the API's list while it runs.
 let live: { base: string; on: boolean; supply: bigint; rows: Map<string, any>; list: Delegate[] | null } | null = null;
 
-/** Takes the snapshot's validators; null forgets them (their names or number changed). */
+/** Validators a block registered or renamed: the indexer says so once the API shows it. */
+const unnamed = new Set<string>();
+let unnamedTimer: ReturnType<typeof setTimeout> | undefined;
+/** an indexer before 0.1.2 never says it: after this long the API's list is used instead */
+const NAMES_MS = 45_000;
+
+/** Takes the snapshot's validators; null forgets them. */
 export function setLiveValidators(base: string, rows: any[] | null, supply: string | null = null) {
+  clearTimeout(unnamedTimer);
+  unnamed.clear();
   live = rows && { base, on: true, supply: BigInt(supply ?? 0), rows: new Map(rows.map((v) => [v.address, v])), list: null };
   if (rows) rememberNames(base, rows.map((v) => [v.address, v.username || ""] as [string, string]));
 }
-/** New votes and ranks of some validators. */
+function awaitNames(addresses: string[]) {
+  if (!live || !addresses.length) return;
+  addresses.forEach((a) => unnamed.add(a));
+  clearTimeout(unnamedTimer);
+  unnamedTimer = setTimeout(() => {
+    directories.clear();
+    setLiveValidators("", null);
+  }, NAMES_MS);
+}
+/** Looks for registrations and renamed validators in a new block (raw transactions); true when there are any. */
+export function watchLiveNames(raw: any[]): boolean {
+  const changed = raw
+    .map(mapTx)
+    .filter((t) => !t.failed && ((t.typeGroup === 1 && t.type === 2) || (sameAddress(t.recipient ?? "", USERNAMES) && (!live || live.rows.has(t.sender)))))
+    .map((t) => t.sender);
+  awaitNames(changed);
+  return changed.length > 0;
+}
+/** New votes and ranks of some validators (a new one comes without its name first). */
 export function mergeLiveValidators(rows: any[]) {
   if (!live) return;
-  if (rows.some((v) => !live!.rows.has(v.address))) return void (live = null);
+  awaitNames(rows.filter((v) => !live!.rows.has(v.address)).map((v) => v.address));
   for (const v of rows) live.rows.set(v.address, { ...live.rows.get(v.address), ...v });
   live.list = null;
+}
+/** New or renamed validators, whole. */
+export function replaceLiveValidators(rows: any[]) {
+  if (!live) return;
+  for (const v of rows) {
+    live.rows.set(v.address, v);
+    unnamed.delete(v.address);
+  }
+  if (!unnamed.size) clearTimeout(unnamedTimer);
+  live.list = null;
+  rememberNames(live.base, [...live.rows.values()].map((v) => [v.address, v.username || ""] as [string, string]));
 }
 /** Off while the indexer can't be used. */
 export function liveValidatorsOn(on: boolean) {
