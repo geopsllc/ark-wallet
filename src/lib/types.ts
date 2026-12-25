@@ -20,7 +20,7 @@ export interface NetworkDef {
   defaultTxApi?: string;
   /** Mainsail only: JSON-RPC endpoint (gas estimates, contract reads) */
   defaultRpc?: string;
-  /** Mainsail only: the indexer that sends new blocks live (an ARK Gateway); optional */
+  /** The indexer that sends new blocks live (an ARK Gateway); optional */
   defaultIndexer?: string;
   /** Test networks only: where free test coins come from */
   faucet?: string;
@@ -43,6 +43,7 @@ export const NETWORKS: Record<NetworkId, NetworkDef> = {
     token: "ARK",
     symbol: "Ѧ",
     defaultApi: "https://api.ark.io/api",
+    defaultIndexer: "https://arki.geops.net",
     explorer: "https://ark.geops.net",
     addressPrefix: "A",
     hasFiatValue: true,
@@ -94,7 +95,7 @@ export interface Settings {
   /** Mainsail: custom transaction API and JSON-RPC endpoints (a node serves them on their own ports) */
   txApiUrls?: Partial<Record<NetworkId, string>>;
   rpcUrls?: Partial<Record<NetworkId, string>>;
-  /** Mainsail: another indexer; "" = none (blocks are polled) */
+  /** Another indexer; "" = none (blocks are polled) */
   indexerUrls?: Partial<Record<NetworkId, string>>;
   currency: string;
   feeChoice: FeeChoice;

@@ -4,12 +4,13 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const KEY = "ark-wallet-dev-state";
 
-/** the live stream, read with EventSource (the app reads it in Rust, src-tauri/src/live.rs) */
-let stream: EventSource | null = null;
-function openStream(url: string, channel: any) {
-  stream?.close();
-  const es = (stream = new EventSource(url));
-  const send = (m: unknown) => stream === es && channel.onmessage(m);
+/** the live streams by network, read with EventSource (the app reads it in Rust, src-tauri/src/live.rs) */
+const streams = new Map<string, EventSource>();
+function openStream(net: string, url: string, channel: any) {
+  streams.get(net)?.close();
+  const es = new EventSource(url);
+  streams.set(net, es);
+  const send = (m: unknown) => streams.get(net) === es && channel.onmessage(m);
   es.onopen = () => send({ kind: "open" });
   for (const name of ["block", "fix", "votes", "validators", "round", "reset"])
     es.addEventListener(name, (m) => send({ kind: "event", id: (m as MessageEvent).lastEventId, name, data: (m as MessageEvent).data }));
@@ -34,10 +35,10 @@ export function installDevMock() {
         return { status: r.status, body, retryAfter: Number.isFinite(ra) ? ra : null };
       }
       case "live_open":
-        return openStream(args.url, args.on);
+        return openStream(args.net, args.url, args.on);
       case "live_close":
-        stream?.close();
-        stream = null;
+        streams.get(args.net)?.close();
+        streams.delete(args.net);
         return null;
       case "exchange_post": {
         // the local Exchange Worker (its own repo, `npm run dev`) allows the dev preview's origin (DEV_ORIGIN)

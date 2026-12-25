@@ -1,4 +1,4 @@
-import { hasNames, knownName, namesOlderThan, rememberNames } from "./names";
+import { addNames, hasNames, knownName, namesOlderThan, rememberNames } from "./names";
 import { backend } from "./backend";
 import { isAlreadyKnown, noteRateLimit, postWithRetry, RateLimitError, respectCooldown, withRetry, type RetryMode } from "./retry";
 import type { ApiTransaction, Delegate, WalletData } from "./types";
@@ -127,6 +127,63 @@ const listReads = new Map<string, Promise<Paged<Delegate>>>();
 /** the newest block seen, per API base (see tipHeight) */
 const lastBlock = new Map<string, any>();
 
+// The indexer's validators, kept current by its stream: used in place of the API while it runs. Its
+// snapshot has the first 100 by rank; anything beyond those is still asked from the API.
+let live: { base: string; on: boolean; supply: bigint; total: number; rows: Map<string, any> } | null = null;
+
+/** The indexer's first 100 validators, by public key. Same calls as Mainsail's in mainsail.ts. */
+export const liveDelegates = {
+  /** takes the snapshot's validators; null forgets them */
+  set(base: string, rows: any[] | null, supply: string | null = null, total = 0) {
+    live = rows && { base, on: true, supply: BigInt(supply ?? 0), total, rows: new Map(rows.map((v) => [v.publicKey, v])) };
+    if (rows) this.named(rows);
+  },
+  /** new votes and ranks of some validators; one not in the list has no name here, so it stays out */
+  merge(rows: any[]) {
+    for (const v of rows) {
+      const had = live?.rows.get(v.publicKey);
+      if (had) live!.rows.set(v.publicKey, { ...had, ...v });
+    }
+  },
+  /** new or renamed validators, whole */
+  replace(rows: any[]) {
+    if (!live) return;
+    for (const v of rows) {
+      if (!live.rows.has(v.publicKey) && !delegateCache.has(live.base + v.publicKey)) live.total++;
+      live.rows.set(v.publicKey, v);
+      delegateCache.delete(live.base + v.publicKey);
+    }
+    this.named(rows);
+  },
+  /** off while the indexer can't be used */
+  use(on: boolean) {
+    if (live) live.on = on;
+  },
+  named(rows: any[]) {
+    for (const v of rows) nameCache.delete(live!.base + v.address);
+    addNames(live!.base, rows.map((v) => [v.address, v.username] as [string, string]));
+  },
+};
+function liveRow(l: NonNullable<typeof live>, v: any): Delegate {
+  return {
+    username: v.username,
+    address: v.address,
+    publicKey: v.publicKey,
+    votes: String(v.votes ?? "0"),
+    rank: v.rank ?? 0,
+    isResigned: !!v.resigned,
+    approval: l.supply > 0n ? Number((BigInt(v.votes ?? 0) * 1_000_000n) / l.supply) / 10_000 : undefined,
+    producedBlocks: v.produced,
+  };
+}
+/** Ranks from..to, or null when the indexer doesn't have each of them. */
+function liveRanks(base: string, from: number, to: number): Delegate[] | null {
+  const l = live;
+  if (!l?.on || l.base !== base) return null;
+  const hits = [...l.rows.values()].filter((v) => !v.resigned && v.rank >= from && v.rank <= to).sort((a, b) => a.rank - b.rank);
+  return hits.length === to - from + 1 && hits.every((v, i) => v.rank === from + i) ? hits.map((v) => liveRow(l, v)) : null;
+}
+
 export const ark = {
   async wallet(base: string, address: string, mode: RetryMode = "interactive"): Promise<WalletData> {
     try {
@@ -227,6 +284,8 @@ export const ark = {
 
   async delegates(base: string, page: number, search = "", limit = 51): Promise<Paged<Delegate>> {
     const q = search.trim() ? `&username=${encodeURIComponent(`%${search.trim().toLowerCase()}%`)}` : "";
+    const known = q ? null : liveRanks(base, (page - 1) * limit + 1, page * limit);
+    if (known) return { data: known, totalCount: live!.total, pageCount: Math.max(1, Math.ceil(live!.total / limit)) };
     const p = get(base, `/delegates?page=${page}&limit=${limit}&orderBy=rank:asc${q}`).then((body) => {
       const data = (body.data as any[]).map(mapDelegate);
       data.forEach((d) => delegateCache.set(base + d.publicKey, d));
@@ -241,6 +300,8 @@ export const ark = {
   },
 
   async delegate(base: string, publicKey: string): Promise<Delegate> {
+    const row = live?.on && live.base === base ? live.rows.get(publicKey) : undefined;
+    if (row) return liveRow(live!, row);
     const key = base + publicKey;
     const cached = delegateCache.get(key);
     if (cached) return cached;
@@ -324,6 +385,16 @@ export const ark = {
     const body = await get(base, "/blocks/last", "background");
     lastBlock.set(base, body);
     return body.data.height as number;
+  },
+
+  /** Whether this block is on the chain the API serves; null when it can't say. */
+  async hasBlock(base: string, height: number, id: string): Promise<boolean | null> {
+    try {
+      const body = await get(base, `/blocks/${height}`, "background");
+      return body.data?.id === undefined ? null : body.data.id === id;
+    } catch (e) {
+      return e instanceof ApiError && e.status === 404 ? false : null;
+    }
   },
 
   /**

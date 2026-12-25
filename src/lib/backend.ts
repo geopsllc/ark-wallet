@@ -62,13 +62,13 @@ export const backend = {
     invoke<boolean>("ms_verify_message", { message, signer, signature }),
   httpGet: (url: string) => invoke<HttpResponse>("http_get", { url }),
   httpPost: (url: string, body: unknown) => invoke<HttpResponse>("http_post", { url, body }),
-  /** the one live stream (see live.ts); opening it closes an earlier one */
-  liveOpen: (url: string, take: (m: LiveMsg) => void) => {
+  /** a network's live stream (see live.ts); opening it closes its earlier one */
+  liveOpen: (net: string, url: string, take: (m: LiveMsg) => void) => {
     const on = new Channel<LiveMsg>();
     on.onmessage = take;
-    return invoke<void>("live_open", { url, on });
+    return invoke<void>("live_open", { net, url, on });
   },
-  liveClose: () => void invoke<void>("live_close").catch(() => {}),
+  liveClose: (net: string) => void invoke<void>("live_close", { net }).catch(() => {}),
   loadState: () => invoke<any>("load_state"),
   saveState: (state: unknown) => invoke<void>("save_state", { state }),
 };

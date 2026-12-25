@@ -250,7 +250,7 @@ let unnamedTimer: ReturnType<typeof setTimeout> | undefined;
 const NAMES_MS = 45_000;
 
 /** Takes the snapshot's validators; null forgets them. */
-export function setLiveValidators(base: string, rows: any[] | null, supply: string | null = null) {
+export function setLiveValidators(base: string, rows: any[] | null, supply: string | null = null, _total = 0) {
   clearTimeout(unnamedTimer);
   unnamed.clear();
   live = rows && { base, on: true, supply: BigInt(supply ?? 0), rows: new Map(rows.map((v) => [v.address, v])), list: null };

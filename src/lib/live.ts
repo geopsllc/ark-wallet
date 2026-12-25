@@ -1,22 +1,32 @@
-// The optional Mainsail indexer (an ARK Gateway: github.com/geopsllc/ark-gateway): one snapshot, then
+// The optional indexer of a network (an ARK Gateway: github.com/geopsllc/ark-gateway): one snapshot, then
 // one live stream of blocks with their transactions, instead of asking the API every 8 s. It is only
 // told where to continue, never which addresses are yours. Whenever it can't be used, `usable()` is
 // false and the block watcher polls the public API as before.
 //
 // Every event has a position "<run>-<n>", taken strictly in order: a gap or a `reset` means reading the
-// snapshot again; a stream opened with `since` first sends what was missed.
+// snapshot again; a stream opened with `since` first sends what was missed. A Core v3 fork arrives as a
+// `reset`: heights may go back and blocks already taken may be gone (state.svelte.ts compares their ids).
 import type { HttpResponse } from "./backend";
 
+/** a block's header, in one form for both chains */
+export interface LiveBlock {
+  height: number;
+  id: string;
+  /** how many it has */
+  transactions: number;
+}
 export interface LiveSnapshot {
   position: string;
-  /** another one means the testnet was reset */
+  /** another one means the network was reset */
   genesisHash: string;
   /** newest first */
-  blocks: { number: number; hash: string; transactionsCount: number }[];
-  /** newest first, in the REST API's field names plus blockNumber */
+  blocks: LiveBlock[];
+  /** newest first, in the REST API's field names plus the block's height (txHeight) */
   transactions: any[];
   round: { validators: string[] };
   validators: any[];
+  /** Core: how many validators there are; `validators` has only the first 100 */
+  validatorsTotal?: number;
   supply: string | null;
 }
 export type LiveMsg = { kind: "open" } | { kind: "event"; id: string; name: string; data: string } | { kind: "closed"; status: number; error: string };
@@ -31,7 +41,7 @@ export interface LiveHandlers {
   /** false: not usable for this network (another chain) */
   snapshot(s: LiveSnapshot): Promise<boolean>;
   /** true when the block is as new as the newest one known */
-  block(b: { block: { number: number }; transactions: any[] }): boolean;
+  block(b: LiveBlock, transactions: any[]): boolean;
   votes(changed: any[]): void;
   /** new or renamed validators, whole (gateways from 0.1.2 on) */
   validators(changed: any[]): void;
@@ -40,12 +50,19 @@ export interface LiveHandlers {
 
 /** a block comes every 8 s: after this long without a new one the public API is asked */
 export const STALE_MS = 24_000;
+/** how much longer when the public API has no newer one either */
+const CONFIRMED_MS = 12_000;
 /** how long a reconnecting stream is waited for before polling */
 const GRACE_MS = 5_000;
 /** pauses between tries while it fails */
 const RETRY_MS = [2_000, 5_000, 15_000, 30_000, 60_000, 120_000];
 
 export const trimIndexer = (url: string) => url.trim().replace(/\/+$/, "");
+
+/** Mainsail says number/hash/transactionsCount, Core height/id/transactions */
+const mapBlock = (b: any): LiveBlock => ({ height: b.height ?? b.number, id: b.id ?? b.hash, transactions: b.transactionsCount ?? b.transactions ?? 0 });
+/** the height of the block a transaction from the indexer is in */
+export const txHeight = (t: any): number => t.height ?? t.blockNumber;
 
 /** The snapshot, or an error saying why it can't be used. */
 export async function readSnapshot(io: Pick<LiveIo, "get">, url: string, resetAt = ""): Promise<LiveSnapshot> {
@@ -54,7 +71,7 @@ export async function readSnapshot(io: Pick<LiveIo, "get">, url: string, resetAt
   const s = r.body;
   if (!s?.position || !s.genesisHash || !s.blocks?.length || !Array.isArray(s.transactions) || !s.round?.validators?.length || !s.validators?.length)
     throw new Error("This is not an ARK Gateway");
-  return s;
+  return { ...s, blocks: s.blocks.map(mapBlock) };
 }
 
 const parse = (id: string) => {
@@ -89,6 +106,11 @@ export class LiveFeed {
   usable(): boolean {
     if (!this.url || !this.position) return false;
     return this.paused || (!this.cut && (Date.now() - this.freshAt < STALE_MS || Date.now() < this.graceUntil));
+  }
+
+  /** The public API has nothing newer either (turns were missed): not stale yet, look again soon. */
+  confirm() {
+    if (!this.cut) this.freshAt = Math.max(this.freshAt, Date.now() - STALE_MS + CONFIRMED_MS);
   }
 
   start(url: string) {
@@ -198,7 +220,7 @@ export class LiveFeed {
       this.position = id;
       if (name === "block") {
         this.failures = 0;
-        if (this.on.block(d)) this.freshAt = Date.now();
+        if (this.on.block(mapBlock(d.block), d.transactions ?? [])) this.freshAt = Date.now();
       } else if (name === "votes") this.on.votes(d);
       else if (name === "validators") this.on.validators(d);
       else if (name === "round") this.on.round(d);

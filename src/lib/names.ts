@@ -40,6 +40,16 @@ export function namesOlderThan(base: string, ms: number): boolean {
   }
 }
 
+/** Adds names to the saved ones (new or renamed validators), without counting as a full list. */
+export function addNames(base: string, entries: Iterable<[string, string]>) {
+  if (!hasNames(base)) return; // the first full list is still to be read
+  const m = load(base);
+  for (const [address, name] of entries) if (address && name) m[norm(address)] = name;
+  try {
+    localStorage.setItem(PREFIX + base, JSON.stringify(m));
+  } catch {}
+}
+
 /** Replaces the saved names with a freshly read full list. */
 export function rememberNames(base: string, entries: Iterable<[string, string]>) {
   const m: Record<string, string> = {};

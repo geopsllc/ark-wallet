@@ -1,15 +1,26 @@
 // One entry point per network: Core v3 (ark.ts) or Mainsail (mainsail.ts). Both clients take the
 // API base first and return the same shapes, so screens call chain(network).x(app.apiUrl(network), …).
-import { ark } from "./ark";
-import { ms } from "./mainsail";
+import { ark, liveDelegates } from "./ark";
+import { liveValidatorsOn, mapTxs, mergeLiveValidators, ms, replaceLiveValidators, setLiveValidators } from "./mainsail";
 import { backend } from "./backend";
-import { NETWORKS, type NetworkId } from "./types";
+import { NETWORKS, type ApiTransaction, type NetworkId } from "./types";
 
-type Common = Pick<typeof ark, "wallet" | "transactions" | "delegates" | "delegate" | "addressName" | "tipHeight" | "blocksInRange" | "blockTransactions">;
+type Common = Pick<typeof ark, "wallet" | "transactions" | "delegates" | "delegate" | "addressName" | "tipHeight" | "hasBlock" | "blocksInRange" | "blockTransactions">;
 
 export function chain(network: NetworkId): Common {
   return NETWORKS[network].family === "mainsail" ? ms : ark;
 }
+
+/** Where the indexer's validators and transactions go on this network. */
+export const liveChain = (network: NetworkId) => (NETWORKS[network].family === "mainsail" ? liveMainsail : liveCore);
+const liveMainsail = { set: setLiveValidators, merge: mergeLiveValidators, replace: replaceLiveValidators, use: liveValidatorsOn, mapTxs };
+const liveCore: typeof liveMainsail = {
+  set: (...a) => liveDelegates.set(...a),
+  merge: (rows) => liveDelegates.merge(rows),
+  replace: (rows) => liveDelegates.replace(rows),
+  use: (on) => liveDelegates.use(on),
+  mapTxs: async (raw) => raw as ApiTransaction[], // the API's own objects
+};
 
 /** Address and public key a passphrase controls on this network. */
 export function deriveWallet(network: NetworkId, passphrase: string) {

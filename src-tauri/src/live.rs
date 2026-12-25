@@ -1,8 +1,9 @@
-//! One server-sent event stream (the optional Mainsail indexer), read here because the webview may
+//! The server-sent event streams of the optional indexers (one per network), read here because the webview may
 //! not open connections itself. What it says is passed on as it comes; order, gaps and falling back
 //! to polling are handled in src/lib/live.ts.
 
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -111,21 +112,26 @@ async fn read(url: &str, silence: Duration, send: impl Fn(Msg) -> bool) -> (u16,
 }
 
 type Task = tauri::async_runtime::JoinHandle<()>;
-static TASK: Mutex<Option<Task>> = Mutex::new(None);
+/// by network
+static TASKS: Mutex<BTreeMap<String, Task>> = Mutex::new(BTreeMap::new());
 
-fn replace(next: Option<Task>) {
-    let old = std::mem::replace(&mut *TASK.lock().unwrap_or_else(|e| e.into_inner()), next);
+fn replace(net: &str, next: Option<Task>) {
+    let mut tasks = TASKS.lock().unwrap_or_else(|e| e.into_inner());
+    let old = match next {
+        Some(t) => tasks.insert(net.into(), t),
+        None => tasks.remove(net),
+    };
     if let Some(t) = old {
         t.abort();
     }
 }
 
-/// Opens the stream; an earlier one is closed, so the app never holds more than one.
+/// Opens a network's stream; its earlier one is closed, so there is never more than one each.
 #[tauri::command]
-pub fn live_open(url: String, on: Channel<Msg>) -> Result<(), String> {
+pub fn live_open(net: String, url: String, on: Channel<Msg>) -> Result<(), String> {
     crate::check_url(&url)?;
-    replace(None);
-    replace(Some(tauri::async_runtime::spawn(async move {
+    replace(&net, None);
+    replace(&net, Some(tauri::async_runtime::spawn(async move {
         let (status, error) = read(&url, SILENCE, |m| on.send(m).is_ok()).await;
         let _ = on.send(Msg::Closed { status, error });
     })));
@@ -133,8 +139,8 @@ pub fn live_open(url: String, on: Channel<Msg>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn live_close() {
-    replace(None);
+pub fn live_close(net: String) {
+    replace(&net, None);
 }
 
 #[cfg(test)]
