@@ -504,8 +504,9 @@
     border-color: rgba(115, 191, 255, 0.35);
   }
   .inmax:hover:not(:disabled) {
-    background: rgba(115, 191, 255, 0.22);
+    background: rgba(115, 191, 255, 0.3);
     border-color: var(--accent);
+    box-shadow: none;
   }
   .inlink {
     background: none;

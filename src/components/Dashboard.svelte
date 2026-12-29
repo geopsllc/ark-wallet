@@ -213,8 +213,9 @@
       background 0.12s;
   }
   .wcard:hover {
-    border-color: rgba(115, 191, 255, 0.4);
-    background: var(--card-hover);
+    border-color: rgba(115, 191, 255, 0.6);
+    background: var(--raised);
+    border-top-color: var(--wc);
   }
   .wn {
     display: flex;

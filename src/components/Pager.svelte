@@ -69,9 +69,12 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .pg:hover:not(:disabled) {
-    background: var(--card-hover);
-    color: var(--text);
+  .pg:hover:not(:disabled):not(.on) {
+    background: var(--raised);
+    color: var(--accent);
+  }
+  .pg:active:not(:disabled):not(.on) {
+    opacity: 0.75;
   }
   .pg:focus-visible {
     outline: 2px solid var(--accent);

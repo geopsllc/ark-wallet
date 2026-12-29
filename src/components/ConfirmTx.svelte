@@ -316,8 +316,9 @@
       border-color 0.12s,
       background 0.12s;
   }
-  .fee-opt:hover {
-    background: var(--card-hover);
+  .fee-opt:hover:not(.on) {
+    border-color: var(--edge);
+    background: var(--raised);
   }
   .fee-opt.on {
     border-color: var(--accent);

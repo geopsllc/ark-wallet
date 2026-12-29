@@ -130,7 +130,8 @@
     cursor: pointer;
   }
   .update:hover {
-    filter: brightness(1.15);
+    border-color: var(--edge);
+    box-shadow: var(--lift);
   }
   aside {
     position: relative;
@@ -184,9 +185,9 @@
     font-weight: 500;
     text-align: left;
   }
-  .nav:hover {
-    background: rgba(255, 255, 255, 0.04);
-    color: var(--text);
+  .nav:hover:not(.active) {
+    background: var(--raised);
+    color: var(--accent);
   }
   .nav.active {
     background: var(--accent-soft);
@@ -230,11 +231,9 @@
       transform 0.06s;
   }
   .wallet:hover {
-    background: var(--card-hover);
-    border-color: rgba(115, 191, 255, 0.35);
-  }
-  .wallet:active {
-    transform: translateY(1px);
+    background: var(--raised);
+    border-color: rgba(115, 191, 255, 0.6);
+    border-left-color: var(--wc);
   }
   .wallet.active {
     background: linear-gradient(100deg, color-mix(in srgb, var(--wc) 15%, var(--card-hover)), var(--card-hover) 60%);
